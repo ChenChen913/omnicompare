@@ -465,11 +465,11 @@ OMNI_DATA_DIR=/tmp/omni-test node scripts/api-backup-test.mjs http://127.0.0.1:3
 OMNI_ACCESS_PASSWORD=test-pass-12345 OMNI_DATA_DIR=/tmp/omni-auth PORT=3101 node .next/standalone/server.js
 node scripts/api-auth-test.mjs http://127.0.0.1:3101 test-pass-12345
 
-# 本地 UI 冒烟（11 项，需本机 Edge/Chrome，CI 不跑；第三个参数传密码可测鉴权实例）
+# 本地/CI UI 冒烟（11 项，CI 用 Chrome headless；第三个参数传密码可测鉴权实例）
 node scripts/ui-smoke-test.mjs http://127.0.0.1:3100
 ```
 
-CI 四个 job：`quality`（typecheck + lint + build）、`regression`（隔离数据目录跑回归 + 备份）、`security`（带密码启动 standalone 跑鉴权）、`docker`（校验 compose + 构建镜像）。
+CI 五个 job：`quality`（typecheck + lint + build）、`regression`（隔离数据目录跑回归 + 备份）、`security`（带密码启动 standalone 跑鉴权）、`docker`（校验 compose + 构建镜像）、`ui`（Chrome headless 跑 CDP UI 冒烟）。
 
 ### 9.2 历史套件（仍可用，需额外依赖）
 

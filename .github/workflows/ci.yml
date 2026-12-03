@@ -139,3 +139,62 @@ jobs:
       # 运行/健康检查需要数据卷与密码，已在本地和发布前手工验证。
       - name: 构建镜像
         run: docker build -t omnicompare:ci .
+
+  ui:
+    runs-on: ubuntu-latest
+    env:
+      OMNI_ACCESS_PASSWORD: ci-ui-password-9f3a
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 安装依赖
+        run: bun install --frozen-lockfile
+
+      - name: 生产构建
+        run: bun run build
+
+      - name: 定位 Chrome
+        run: |
+          CHROME_BIN=$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)
+          test -n "$CHROME_BIN"
+          echo "EDGE_PATH=$CHROME_BIN" >> "$GITHUB_ENV"
+          "$CHROME_BIN" --version
+
+      - name: 启动受保护实例
+        env:
+          OMNI_DATA_DIR: ${{ runner.temp }}/omni-ui-data
+        run: |
+          nohup env PORT=3101 HOSTNAME=127.0.0.1 node .next/standalone/server.js > ui-server.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:3101/api > /dev/null 2>&1; then
+              echo "服务就绪（等待 ${i}s）"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "服务 60s 内未就绪，ui-server.log 尾部如下："
+          tail -n 50 ui-server.log
+          exit 1
+
+      - name: UI 冒烟（CDP）
+        env:
+          CHROME_NO_SANDBOX: "1"
+        run: node scripts/ui-smoke-test.mjs http://127.0.0.1:3101 "$OMNI_ACCESS_PASSWORD"
+
+      - name: 上传截图与服务日志（失败时）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-smoke-artifacts
+          path: |
+            scripts/shots/
+            ui-server.log
+          retention-days: 7

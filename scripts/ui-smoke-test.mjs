@@ -157,6 +157,8 @@ async function main() {
     `--user-data-dir=${profile}`,
     '--no-first-run',
     '--disable-gpu',
+    '--disable-dev-shm-usage',
+    ...(process.env.CHROME_NO_SANDBOX === '1' ? ['--no-sandbox', '--disable-setuid-sandbox'] : []),
     '--hide-scrollbars',
     '--window-size=1440,900',
     'about:blank',
