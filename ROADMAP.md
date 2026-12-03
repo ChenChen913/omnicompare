@@ -34,7 +34,7 @@
 | 安全 | 可选单用户访问密码（HMAC 会话、HttpOnly Cookie、登录限流、同源校验，服务端强制）· iframe sandbox（绝不 allow-same-origin）+ 服务端 CSP/Disposition 双保险 · zip-slip 严防 · 上传 MIME+扩展名双判 |
 | 存储 | 文件系统 + JSON 清单（无数据库）· 进程内互斥锁（仅单实例）· 原子写 + fsync · 清单损坏保护 · 临时文件清理 |
 | 备份迁移 | 单项目 ZIP 导出/导入 · 整实例备份/新增式恢复 · 路径与限额校验 · id/文件名重映射 |
-| 工程 | GitHub Actions 三个 job（quality/regression/security）· 回归 67 + 备份 41 + 鉴权 25 + UI 冒烟 10 · Docker 三件套 + 备份脚本 |
+| 工程 | GitHub Actions 四个 job（quality/regression/security/docker）· 回归 67 + 备份 41 + 鉴权 38 + UI 冒烟 11 · Docker 三件套 + 备份脚本 |
 
 **一句话结论：产品功能面与数据安全面已覆盖「单机自用 + 公网可锁」，当前最大的缺口是 ① 还没有真正部署到生产环境跑起来（方向 A1/A3/A5/A6）；② 评测仍停留在人工评分，跨项目统计、报告导出与自动评测还没做（方向 E）。**
 
@@ -78,7 +78,7 @@
   2. HMAC 签名会话 + HttpOnly/SameSite=Lax Cookie（HTTPS 加 Secure），默认 30 天，改密码即全失效
   3. 全部业务 API 在 `resolveProjectParam` / `resolveProjectId` 内统一 `requireAuth`，页面在 server component 重定向；登录失败按 IP 限流，写请求校验同源 `Origin`
   4. 公开端点仅有 `/api`、`/api/auth/*`、`/api/files/*`、`/api/bundles/*`（后两者是 UUID 能力 URL，见 PROJECT.md 4.7）
-- **验收**：未登录访问页面 3xx → `/login`，业务 API 401，跨站写 403，连续失败 429；`scripts/api-auth-test.mjs` 25 项通过。
+- **验收**：未登录访问页面 3xx → `/login`，业务 API 401，跨站写 403，连续失败 429，文件/资源包无令牌 401；`scripts/api-auth-test.mjs` 38 项通过。
 - **仍未做**：反向代理层的 IP 白名单/Tailscale、上传限速、多用户与角色（F2）。公网部署仍建议叠加 HTTPS + 白名单。
 
 ### [ ] A3 HTTPS 与域名
@@ -339,14 +339,14 @@
 ### [~] G3 E2E 测试覆盖（Playwright）（已有本地 CDP UI 冒烟，未接 CI）
 
 - **动机**：现有测试面是 API 对抗 + 冒烟（160+38 项），UI 交互靠人工浏览器验证；核心交互回归成本高。
-- **已完成（2026-12-03）**：`scripts/ui-smoke-test.mjs` 用 Edge CDP 覆盖「渲染无异常 / 评测弹窗 / 部分评分排序 / 移动端无横向溢出」10 项，本地跑；不引入 Playwright 依赖。
+- **已完成（2026-12-03）**：`scripts/ui-smoke-test.mjs` 用 Edge CDP 覆盖「渲染无异常 / 评测弹窗 / 部分评分排序 / 鉴权实例带内容令牌的媒体加载 / 移动端无横向溢出」11 项，本地跑；不引入 Playwright 依赖。
 - **剩余任务**：覆盖 Top 场景（建项目→上传三类→排序→设置往返→Focus 切换→删除清理）；接进 CI（playwright 容器）。
 - **验收**：CI 含 E2E job 且稳定绿（连跑 10 次 0 flaky）。
 
 ### [~] G4 CI 增强
 
 - **动机**：README 无徽章；无依赖缓存（每次全量装）；构建产物不存档。
-- **已完成（2026-12-03）**：CI 拆为 quality / regression / security 三个 job；回归与备份测试用隔离 `OMNI_DATA_DIR` 在 CI 跑，鉴权测试在带密码的 standalone 实例跑；README 已有 CI 徽章。
+- **已完成（2026-12-03）**：CI 拆为 quality / regression / security / docker 四个 job；回归与备份测试用隔离 `OMNI_DATA_DIR` 在 CI 跑，鉴权测试在带密码的 standalone 实例跑，docker job 校验 compose 并构建镜像；README 已有 CI 徽章。
 - **剩余任务**：actions 缓存 bun 依赖；把 160 项历史对抗脚本搬进 CI；构建产物存档。
 - **验收**：CI 时长下降；PR 上对抗全绿可查。
 

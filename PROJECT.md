@@ -117,8 +117,8 @@ scripts/
 ├── find-dead-code.mjs            # import 图可达性分析，列出不可达模块（死代码体检）
 ├── api-regression-test.mjs       # 现行主回归套件（67 项，零依赖 node 直跑）
 ├── api-backup-test.mjs           # 备份/恢复/数据一致性（41 项，零依赖）
-├── api-auth-test.mjs             # 访问控制对抗（25 项，零依赖）
-├── ui-smoke-test.mjs             # 本地 UI 冒烟（CDP 驱动 Edge/Chrome，10 项，不依赖 Playwright）
+├── api-auth-test.mjs             # 访问控制与内容令牌对抗（38 项，零依赖）
+├── ui-smoke-test.mjs             # 本地 UI 冒烟（CDP 驱动 Edge/Chrome，11 项，不依赖 Playwright）
 ├── api-adversarial-test.sh       # v1 API 对抗测试（需 curl + jq + python3）
 ├── api-v2-smoke-test.sh          # v2 API 冒烟 + 对抗测试（需 curl + jq + python3）
 ├── backup-data.sh                # 数据备份（仅需 bash + tar + coreutils）
@@ -189,7 +189,7 @@ data/                             # 运行时数据（gitignore，不入库）
 10. **清单先落盘、文件后删除**：所有写路径统一这个顺序。先删文件再写清单，一旦写清单失败就会留下引用已删文件的死链卡片。
 11. **zip 必须流式解压**：见 4.5。
 12. **JSON 响应显式声明 charset**：`Content-Type: application/json; charset=utf-8`，避免客户端按本地编码猜测导致中文乱码。
-13. **鉴权在服务端统一入口**：所有业务路由先经过 `resolveProjectParam`（v1）或 `resolveProjectId(id, req)`（v2），二者内部调用 `requireAuth(req)`；新增业务路由**禁止**直接读文件而绕过这两个解析器。`/api`、`/api/auth/*`、`/api/files/*`、`/api/bundles/*` 是仅有的公开端点（后两者为随机 UUID 能力 URL，HTML 沙箱子资源与视频 Range 需要）。写请求还校验同源 `Origin`（跨站 403）
+13. **鉴权在服务端统一入口**：所有业务路由先经过 `resolveProjectParam`（v1）或 `resolveProjectId(id, req)`（v2），二者内部调用 `requireAuth(req)`；新增业务路由**禁止**直接读文件而绕过这两个解析器。`/api`、`/api/auth/*` 是仅有的完全公开端点；`/api/files/*` 与 `/api/bundles/*` 需要会话 Cookie 或内容令牌（`?ct=` / `/_c/<token>/`），以兼容沙箱 iframe 与视频 Range。写请求还校验同源 `Origin`（跨站 403）
 14. **导入只新增、不覆盖**：`importBackup` 为每个导入项目生成新 id，并为所有文件重新生成 UUID 文件名（保留扩展名）；重名项目追加「（导入）」。任何校验失败在落地前整体中止，不产生半个项目
 15. **导入/导出的 ZIP 逐条过路径白名单**：只允许 `backup.json` 或 `projects/` 前缀，逐段拒绝 `..`、绝对路径、盘符、空字节与 Windows 保留设备名；重复路径、超限条目（数量/单文件/总量）直接拒绝
 16. **评测字段只走 `eval.ts`**：`parseEvalPatch` 做严格校验，`normalizeEval` 做宽容归一化；不要在路由里手写字段判断，也不要让旧清单因缺失字段而报错
@@ -238,7 +238,8 @@ data/                             # 运行时数据（gitignore，不入库）
 - **会话**：`v1.<iat>.<HMAC-SHA256>`，密钥 = `sha256("omnicompare-session-v1:" + (OMNI_SESSION_SECRET || "password:" + 密码))`。改密码即让全部旧会话失效；`OMNI_SESSION_DAYS`（1–365，默认 30）控制有效期
 - **Cookie**：`HttpOnly; SameSite=Lax; Path=/`，HTTPS 下加 `Secure`；不做 refresh 滑动续期
 - **服务端强制**：`requireAuth(req)` 被 `resolveProjectParam` / `resolveProjectId` 调用，覆盖全部业务路由；首页 `src/app/page.tsx` 是 async server component，未登录直接 `redirect('/login?next=…')`（`next` 只接受站内路径）
-- **公开端点**：`/api`（健康）、`/api/auth/*`、`/api/files/*`、`/api/bundles/*`。后两者是 UUID 能力 URL：HTML 沙箱 iframe 内的子资源请求不会带 Cookie，视频 Range 也走同一路由；因此**不能**把它们改成鉴权，否则 HTML/视频功能整体失效
+- **公开端点**：`/api`（健康）、`/api/auth/*`。`/api/files/*` 与 `/api/bundles/*` 不是完全公开：需要会话 Cookie 或内容令牌（`?ct=`；资源包用 `/_c/<token>/` 路径段，包内相对资源自动继承）。原因是 HTML 沙箱 iframe 内子资源请求不带 Cookie，视频 Range 也走同一路由；令牌只读、有效期与会话一致
+- **内容令牌**：`omnicompare_content` Cookie，值 `c1.<exp>.<HMAC>`，JS 可读（前端拼 URL 需要），不参与写接口鉴权；登录/会话补发时下发，登出清除，改密码即失效。旧会话首次访问 `/api/auth/status` 会自动补发并触发一次刷新
 - **登录限流**：进程内 Map，按 IP（`x-forwarded-for` 首段）10 分钟 8 次，超限 429；多实例部署时各实例独立计数
 - **CSRF 纵深**：写请求额外校验 `Origin`，跨站直接 403；`SameSite=Lax` 是第一道防线
 - **未做**：多用户、角色、按项目 ACL、OAuth、登出黑名单。这是单用户自托管工具的明确边界
@@ -377,7 +378,7 @@ DEST=/var/backups bash scripts/backup-data.sh
 所有接口返回 JSON；错误统一 `{ "error": string }` + 4xx，损坏清单额外 `{ "code": "MANIFEST_CORRUPT", "file": string }`（500）。响应均带
 `Cache-Control: no-store` 与 `Content-Type: application/json; charset=utf-8`（显式声明编码，避免客户端按本地编码猜测）。
 
-**鉴权**：启用 `OMNI_ACCESS_PASSWORD` 后，除 `/api`、`/api/auth/*`、`/api/files/*`、`/api/bundles/*` 外的所有路由都要求有效会话，否则 401（`Cache-Control: no-store`）；登录失败 401，限流 429，跨站写请求 403。下表的「鉴权」列省略，默认全部需要。
+**鉴权**：启用 `OMNI_ACCESS_PASSWORD` 后，除 `/api`、`/api/auth/*` 外的所有路由都要求有效会话；`/api/files/*` 与 `/api/bundles/*` 额外接受只读内容令牌（`?ct=` / `/_c/<token>/`）。否则 401（`Cache-Control: no-store`）；登录失败 401，限流 429，跨站写请求 403。下表的「鉴权」列省略，默认全部需要。
 
 **鉴权端点（公开）：**
 
@@ -410,8 +411,8 @@ DEST=/var/backups bash scripts/backup-data.sh
 | `POST /api/videos/icon?slot=n` | multipart：`file` = 卡片图标图片（PNG/JPG/GIF/WebP/SVG/BMP/AVIF，≤5MB；空位不可设置）；上传/替换该位置图标（`iconMode=manual`，此后改标题不再自动换图），旧图标文件同临界区清理 | 更新后的 Manifest | 201/400 |
 | `DELETE /api/videos/icon?slot=n` | 移除该位置图标（连同文件），并记 `iconMode=off`（改标题也不会自动加回来）；幂等，未设置时直接返回清单 | 更新后的 Manifest | 400 |
 | `POST /api/videos/icon/auto?slot=n` | 按当前标题重新匹配内置模型图标（显式覆盖 manual/off）；识别不到返回 `matched: null` 与未变更的清单 | 更新后的 Manifest + `matched`（模型 id 或 null）+ `label` | 400/500 |
-| `GET /api/files/[name]` | `name` 为 uuid 文件名（跨项目解析）；支持 `Range` 请求头；`.html`/`.svg` 强制沙箱安全响应头且禁缓存 | 200 全量 / 206 分片流 | 404（含路径穿越 `..%2F`）；非法 Range 416 |
-| `GET /api/bundles/[name]/[...path]` | zip 包内静态资产：`name` = 包目录名（[uuid].html），`path` = 包内相对路径，缺省 = `index.html`；包内 `.html`/`.htm`/**`.svg`** 同样强制 CSP 沙箱 | 200 资产流 | 400/404（含穿越） |
+| `GET /api/files/[name]` | `name` 为 uuid 文件名（跨项目解析）；鉴权启用时需会话 Cookie 或 `?ct=<内容令牌>`；支持 `Range` 请求头；`.html`/`.svg` 强制沙箱安全响应头且禁缓存 | 200 全量 / 206 分片流 | 401；404（含路径穿越 `..%2F`）；非法 Range 416 |
+| `GET /api/bundles/[name]/[...path]` | zip 包内静态资产：`name` = 包目录名（[uuid].html），`path` = 包内相对路径，缺省 = `index.html`；鉴权启用时用 `/_c/<内容令牌>/...` 前缀（包内相对资源自动继承）或会话 Cookie；包内 `.html`/`.htm`/**`.svg`** 同样强制 CSP 沙箱 | 200 资产流 | 401；400/404（含穿越） |
 
 **schema v2 接口（新 UI 与二次开发使用）：**
 
@@ -460,15 +461,15 @@ node scripts/api-regression-test.mjs http://127.0.0.1:3100
 # 备份与数据一致性（41 项）：导出→导入还原、路径穿越拒绝、非法 zip、清单损坏保护、实例备份/恢复
 OMNI_DATA_DIR=/tmp/omni-test node scripts/api-backup-test.mjs http://127.0.0.1:3100
 
-# 访问控制（25 项）：未登录 401/3xx、Cookie 属性、错误密码、跨站 Origin、限流、登出
+# 访问控制（38 项）：未登录 401/3xx、Cookie 属性、错误密码、跨站 Origin、限流、登出、文件/资源包令牌
 OMNI_ACCESS_PASSWORD=test-pass-12345 OMNI_DATA_DIR=/tmp/omni-auth PORT=3101 node .next/standalone/server.js
 node scripts/api-auth-test.mjs http://127.0.0.1:3101 test-pass-12345
 
-# 本地 UI 冒烟（10 项，需本机 Edge/Chrome，CI 不跑）
+# 本地 UI 冒烟（11 项，需本机 Edge/Chrome，CI 不跑；第三个参数传密码可测鉴权实例）
 node scripts/ui-smoke-test.mjs http://127.0.0.1:3100
 ```
 
-CI 三个 job：`quality`（typecheck + lint + build）、`regression`（隔离数据目录跑回归 + 备份）、`security`（带密码启动 standalone 跑鉴权）。
+CI 四个 job：`quality`（typecheck + lint + build）、`regression`（隔离数据目录跑回归 + 备份）、`security`（带密码启动 standalone 跑鉴权）、`docker`（校验 compose + 构建镜像）。
 
 ### 9.2 历史套件（仍可用，需额外依赖）
 

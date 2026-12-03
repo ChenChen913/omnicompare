@@ -187,8 +187,9 @@ OMNI_ACCESS_PASSWORD='一个至少 12 位的随机串' docker compose up -d --bu
 **安全模型边界（请知悉）**：
 
 - 这是单用户工具，不是多租户系统：登录后即拥有全部数据权限。
-- `/api/files/*` 与 `/api/bundles/*` 是内容直链，**不校验登录态**——它们服务于 HTML 沙箱 iframe 内的资源请求和视频 Range 播放，文件名是随机 UUID，属于「不可枚举的能力 URL」。不要把这类链接公开分享。
-- 登出只清除浏览器 Cookie（无状态会话），已被复制的 Cookie 在有效期内仍可用；怀疑泄露请改密码。
+- `/api/files/*` 与 `/api/bundles/*` 也受保护：会话 Cookie 或 URL 内容令牌（`?ct=` / `/_c/<token>/`）任一有效才可读取。令牌由服务端签发、有效期与会话一致、只能读内容，不能调用写接口；沙箱 iframe 拿不到 Cookie，所以媒体/资源包 URL 必须带令牌。不要把带令牌的 URL 公开分享。
+- 内容令牌是 JS 可读的（`omnicompare_content` Cookie），用于拼媒体 URL；它不替代会话，登出或改密码即失效。若担心浏览器扩展读取，可改用短会话并及时退出。
+- 登出只清除浏览器 Cookie（无状态会话），已被复制的 Cookie/令牌在有效期内仍可用；怀疑泄露请改密码。
 - 反向代理的 `client_max_body_size` 需 ≥ 200MB（单视频上限）且 ≥ `OMNI_IMPORT_MAX_BYTES`（备份导入）。
 - 仍然建议在反向代理层再加一层 HTTPS 与 IP 白名单/限速（纵深防御）。`public/robots.txt` 默认 `Disallow: /`。
 
@@ -256,7 +257,7 @@ node scripts/api-regression-test.mjs
 # 备份 / 恢复 / 数据一致性（41 项）；需要能直接访问测试实例的数据目录
 OMNI_DATA_DIR=/tmp/omni-test node scripts/api-backup-test.mjs http://localhost:3000
 
-# 访问控制（25 项）：需另起一个启用密码的实例
+# 访问控制（38 项）：需另起一个启用密码的实例
 OMNI_ACCESS_PASSWORD=test-pass-12345 OMNI_DATA_DIR=/tmp/omni-auth PORT=3101 node .next/standalone/server.js
 node scripts/api-auth-test.mjs http://127.0.0.1:3101 test-pass-12345
 

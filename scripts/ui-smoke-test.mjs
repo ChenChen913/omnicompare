@@ -4,12 +4,14 @@
  *
  * 用法：
  *   node scripts/ui-smoke-test.mjs http://127.0.0.1:3100
+ *   node scripts/ui-smoke-test.mjs http://127.0.0.1:3101 test-pass-12345   # 启用鉴权的实例
  *
  * 覆盖：
  * - 首页真实渲染（React 无运行时异常）
  * - 评测入口可见、点击后弹窗标题正确
  * - 1440px 桌面与 390px 移动视口均无横向溢出
  * - 截图落盘 scripts/shots/ui-*.png（gitignore 已排除）
+ * - 传入密码时：登录、会话/内容 Cookie 注入、带令牌的媒体渲染
  *
  * 说明：本脚本需要本机安装 Edge（Windows）或 Chrome，CI 不跑；
  * 只用于 UI 改动后的本地回归，避免为一个冒烟脚本引入 Playwright 大依赖。
@@ -20,6 +22,7 @@ import path from 'path';
 import os from 'os';
 
 const BASE = (process.argv[2] ?? 'http://localhost:3000').replace(/\/$/, '');
+const PASSWORD = process.argv[3] ?? process.env.OMNI_UI_PASSWORD ?? '';
 const EDGE = process.env.EDGE_PATH || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 const PORT = 9333;
 const OUT_DIR = path.join(process.cwd(), 'scripts', 'shots');
@@ -41,9 +44,24 @@ function check(name, ok, detail = '') {
   }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let authCookies = [];
+
+async function loginIfNeeded() {
+  if (!PASSWORD) return;
+  const res = await fetch(`${BASE}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: PASSWORD }),
+  });
+  if (!res.ok) throw new Error(`UI 测试登录失败：${res.status}`);
+  authCookies = (res.headers.getSetCookie?.() ?? [])
+    .map((c) => c.split(';')[0])
+    .filter(Boolean);
+}
 
 async function api(method, p, opts = {}) {
   const init = { method, headers: { ...(opts.headers ?? {}) } };
+  if (authCookies.length) init.headers.cookie = authCookies.join('; ');
   if (opts.json) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(opts.json);
@@ -98,13 +116,18 @@ async function waitForPort() {
 
 async function main() {
   await fsp.mkdir(OUT_DIR, { recursive: true });
+  await loginIfNeeded();
   const profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'omni-ui-'));
 
   console.log('准备测试内容…');
   const up = new FormData();
   up.append('file', new Blob([PNG], { type: 'image/png' }), 'pixel.png');
   up.append('slot', '0');
-  const uploaded = await fetch(`${BASE}/api/videos/upload`, { method: 'POST', body: up });
+  const uploaded = await fetch(`${BASE}/api/videos/upload`, {
+    method: 'POST',
+    body: up,
+    headers: authCookies.length ? { cookie: authCookies.join('; ') } : {},
+  });
   if (!uploaded.ok) throw new Error(`上传测试图失败：${uploaded.status}`);
   const patch = await api('PATCH', '/api/videos', {
     json: { slot: 0, title: 'UI 冒烟模型', eval: { model: 'GPT-UI', rating: 4, prompt: '冒烟' } },
@@ -117,7 +140,11 @@ async function main() {
   const up2 = new FormData();
   up2.append('file', new Blob([PNG], { type: 'image/png' }), 'pixel2.png');
   up2.append('slot', '1');
-  const uploaded2 = await fetch(`${BASE}/api/videos/upload`, { method: 'POST', body: up2 });
+  const uploaded2 = await fetch(`${BASE}/api/videos/upload`, {
+    method: 'POST',
+    body: up2,
+    headers: authCookies.length ? { cookie: authCookies.join('; ') } : {},
+  });
   if (!uploaded2.ok) throw new Error(`上传第二张测试图失败：${uploaded2.status}`);
   const patch2 = await api('PATCH', '/api/videos', {
     json: { slot: 1, title: 'UI 冒烟模型 B', eval: { model: 'Claude-UI', rating: 5 } },
@@ -150,6 +177,20 @@ async function main() {
     await cdp.send('Runtime.enable');
     await cdp.send('Log.enable');
 
+    if (authCookies.length) {
+      await cdp.send('Network.enable');
+      for (const pair of authCookies) {
+        const idx = pair.indexOf('=');
+        if (idx <= 0) continue;
+        await cdp.send('Network.setCookie', {
+          name: pair.slice(0, idx),
+          value: pair.slice(idx + 1),
+          url: `${BASE}/`,
+          path: '/',
+        });
+      }
+    }
+
     async function load(url, width, height, mobile = false) {
       await cdp.send('Emulation.setDeviceMetricsOverride', {
         width, height, deviceScaleFactor: 1, mobile,
@@ -181,6 +222,10 @@ async function main() {
     check('页面无 JS 运行时错误', errors.length === 0, errors.slice(0, 3).join(' | '));
     check('标题正确', (await evalJs('document.title')).includes('OmniCompare'));
     check('卡片已渲染', (await evalJs('document.querySelectorAll("[aria-label^=\\"位置 1 的评测\\"]").length')) === 1);
+    const mediaExpr = PASSWORD
+      ? '[...document.images].some(i=>i.src.includes("/api/files/") && i.src.includes("ct=") && i.naturalWidth>0)'
+      : '[...document.images].some(i=>i.src.includes("/api/files/") && i.naturalWidth>0)';
+    check('媒体图片加载成功（鉴权实例带内容令牌）', await evalJs(mediaExpr));
     check('评分徽标显示 4', (await evalJs('document.querySelector("[aria-label^=\\"位置 1 的评测\\"]")?.innerText.trim()')) === '4');
 
     await evalJs('document.querySelector("[aria-label^=\\"位置 1 的评测\\"]").click()');

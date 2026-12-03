@@ -6,9 +6,12 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  CONTENT_COOKIE,
   SESSION_COOKIE,
   clearLoginFailures,
+  contentCookieOptions,
   isAuthEnabled,
+  issueContentToken,
   issueSessionToken,
   loginBlockedSeconds,
   recordLoginFailure,
@@ -62,5 +65,6 @@ export async function POST(req: NextRequest) {
   clearLoginFailures(req);
   const res = NextResponse.json({ ok: true }, { headers: noStore });
   res.cookies.set(SESSION_COOKIE, issueSessionToken(), sessionCookieOptions(req));
+  res.cookies.set(CONTENT_COOKIE, issueContentToken(), contentCookieOptions(req));
   return res;
 }

@@ -14,14 +14,20 @@
  * - SameSite=Lax 已阻断跨站携带 Cookie 的写请求；requireAuth 额外校验 Origin 作为纵深防御
  *
  * 未保护项（有意为之）：`/api/files/*` 与 `/api/bundles/*` 是内容文件的直链，
- * 文件名为随机 UUID（不可枚举），且 HTML 沙箱 iframe 内发起的资源请求不应依赖登录态。
- * 详见 README「安全模型」。
+ * 文件名为随机 UUID（不可枚举）。为避免「项目受保护但文件直链裸奔」，
+ * 启用鉴权后会同时下发一个 JS 可读的内容令牌：
+ * - 文件 URL 追加 `?ct=`；资源包用路径前缀 `/_c/<token>/`，包内相对资源自动继承
+ * - 令牌只用于读取内容，不能调用写接口；有效期与会话一致，改密码即失效
+ * - 沙箱 iframe 是不透明源、拿不到 Cookie，因此必须走 URL 令牌而不是依赖登录态
  */
 import { createHash, createHmac, timingSafeEqual } from 'crypto';
 import { cookies } from 'next/headers';
 import { NextRequest, NextResponse } from 'next/server';
 
 export const SESSION_COOKIE = 'omnicompare_session';
+/** 内容只读令牌：JS 需要读取它拼到文件/资源包 URL 上；不能用于任何写接口 */
+export const CONTENT_COOKIE = 'omnicompare_content';
+const CONTENT_PREFIX = 'c1';
 
 /** 会话有效期（默认 30 天，可用 OMNI_SESSION_DAYS 覆盖，限制 1-365 天） */
 function sessionMaxAgeSeconds(): number {
@@ -109,7 +115,38 @@ export function sessionCookieOptions(req?: NextRequest) {
   };
 }
 
-/* ============================== 登录限流（进程内） ============================== */
+/** 签发内容只读令牌；有效期与会话一致，密码/密钥变化后自动失效 */
+export function issueContentToken(now = Date.now()): string {
+  const exp = Math.floor(now / 1000) + sessionMaxAgeSeconds();
+  const payload = `${CONTENT_PREFIX}.${exp}`;
+  return `${payload}.${sign(payload)}`;
+}
+
+/** 校验内容令牌：格式、签名、过期时间；只授予读取内容的权限 */
+export function verifyContentToken(token: string | undefined | null, now = Date.now()): boolean {
+  if (!token) return false;
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts[0] !== CONTENT_PREFIX) return false;
+  const [, expRaw, sig] = parts;
+  if (!/^\d{1,12}$/.test(expRaw)) return false;
+  const expected = sign(`${CONTENT_PREFIX}.${expRaw}`);
+  if (!safeEqual(sig, expected)) return false;
+  const exp = Number(expRaw) * 1000;
+  return Number.isFinite(exp) && exp > now;
+}
+
+/** 当前请求是否持有有效会话（用于文件/资源包路由的 Cookie 兜底） */
+export function hasValidSession(req: NextRequest): boolean {
+  return verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value);
+}
+
+/** 内容令牌 Cookie：必须允许前端 JS 读取，才能拼到媒体 URL 上 */
+export function contentCookieOptions(req?: NextRequest) {
+  return {
+    ...sessionCookieOptions(req),
+    httpOnly: false as const,
+  };
+}
 
 const THROTTLE_KEY = '__omnicompareLoginAttempts';
 type Attempt = { count: number; resetAt: number };

@@ -13,6 +13,7 @@ import { Readable } from 'stream';
 import { resolveFileAnyProject } from '@/lib/project-store';
 import { mimeFromExt } from '@/lib/types';
 import { injectHtmlControl } from '@/lib/html-control';
+import { hasValidSession, isAuthEnabled, verifyContentToken } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -49,10 +50,22 @@ function toWebStream(nodeStream: ReturnType<typeof createReadStream>): ReadableS
 }
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ name: string }> },
 ) {
   const { name } = await params;
+
+  // 启用鉴权时：会话 Cookie 或 URL 内容令牌（?ct=）任一有效即可读。
+  // 媒体标签会自带同源 Cookie；沙箱 iframe / 跨源 fetch 依赖 URL 令牌。
+  if (isAuthEnabled()) {
+    const token = req.nextUrl.searchParams.get('ct');
+    if (!verifyContentToken(token) && !hasValidSession(req)) {
+      return NextResponse.json(
+        { error: '未登录或内容链接已过期' },
+        { status: 401, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+  }
 
   const resolved = await resolveFileAnyProject(name);
   if (!resolved) {
@@ -78,6 +91,7 @@ export async function GET(
         'Content-Security-Policy': 'sandbox allow-scripts',
         'Content-Disposition': `inline; filename="${isSvg ? 'sandbox.svg' : 'sandbox.html'}"`,
         'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
         'Cache-Control': 'no-store',
       }
     : {};
@@ -91,7 +105,12 @@ export async function GET(
     // 沙箱 iframe 是 opaque origin：页面内的 fetch/XHR 到本站都算跨源，
     // 没有这个头，bundle 里的 JSON / GLTF / 贴图一律读不到。
     'Access-Control-Allow-Origin': '*',
-    ...(sandboxed ? {} : { 'Cache-Control': 'public, max-age=31536000, immutable' }),
+    ...(sandboxed ? {} : {
+      // 启用鉴权后不使用共享缓存，避免带令牌/登录态的媒体被代理缓存。
+      'Cache-Control': isAuthEnabled()
+        ? 'private, max-age=3600'
+        : 'public, max-age=31536000, immutable',
+    }),
   };
 
   // HTML：注入播放控制运行时后整文件返回（不缓存、不支持 Range）。
@@ -110,7 +129,7 @@ export async function GET(
     });
   }
 
-  const rangeHeader = _req.headers.get('range');
+  const rangeHeader = req.headers.get('range');
   if (rangeHeader) {
     // 多范围请求（bytes=0-1,5-6）：RFC 9110 允许服务器不逐段满足，回退 200 全量
     // （视频 seek 只发单范围，多范围来自罕见客户端）；单范围解析失败仍是 416

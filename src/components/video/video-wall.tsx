@@ -28,6 +28,7 @@ import {
 } from '@dnd-kit/core';
 import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { cn } from '@/lib/utils';
+import { fileUrl } from '@/lib/content-url';
 import {
   AspectRatio,
   DEFAULT_PROJECT_ID,
@@ -2216,7 +2217,7 @@ export function VideoWall() {
         ref={audioRef}
         loop
         preload="auto"
-        src={settings.bgm ? `/api/files/${settings.bgm.filename}` : undefined}
+        src={settings.bgm ? fileUrl(settings.bgm.filename) : undefined}
         className="hidden"
       />
 

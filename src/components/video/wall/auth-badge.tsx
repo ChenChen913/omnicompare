@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react';
 import { LogOut } from 'lucide-react';
 
 const POLL_MS = 5 * 60 * 1000;
+const CONTENT_RELOAD_KEY = 'omnicompare-content-reload';
 
 export function AuthBadge() {
   const [enabled, setEnabled] = useState(false);
@@ -21,11 +22,34 @@ export function AuthBadge() {
     async function check() {
       try {
         const res = await fetch('/api/auth/status', { cache: 'no-store' });
-        const data = (await res.json().catch(() => null)) as { enabled?: boolean; authenticated?: boolean } | null;
+        const data = (await res.json().catch(() => null)) as {
+          enabled?: boolean;
+          authenticated?: boolean;
+          contentTokenReady?: boolean;
+        } | null;
         if (cancelled || !data) return;
         setEnabled(!!data.enabled);
         if (data.enabled && data.authenticated === false) {
           window.location.replace('/login');
+          return;
+        }
+        // 旧会话升级后可能还没有内容令牌：服务端刚补发了 Cookie，刷新一次让媒体 URL 带上它。
+        if (data.enabled && data.authenticated && data.contentTokenReady === false) {
+          try {
+            if (!sessionStorage.getItem(CONTENT_RELOAD_KEY)) {
+              sessionStorage.setItem(CONTENT_RELOAD_KEY, '1');
+              window.location.reload();
+              return;
+            }
+          } catch {
+            /* 隐私模式禁用 sessionStorage 时最多刷新一次，不循环 */
+          }
+        } else {
+          try {
+            sessionStorage.removeItem(CONTENT_RELOAD_KEY);
+          } catch {
+            /* ignore */
+          }
         }
       } catch {
         /* 网络抖动不打扰用户，下次轮询再试 */

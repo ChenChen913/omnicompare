@@ -3,6 +3,7 @@
 import { memo, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Code2, Image as ImageIcon, ImagePlus, Loader2, Pause, Play, RefreshCw, Sparkles, Star, Trash2, UploadCloud } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { bundleUrl, fileUrl } from '@/lib/content-url';
 import {
   AspectRatio,
   LetterboxFill,
@@ -384,17 +385,17 @@ export const VideoCard = memo(function VideoCard({
   const isBundle = isHtml && slot.bundle === true;
   const htmlSrc = htmlFile
     ? isBundle
-      ? `/api/bundles/${encodeURIComponent(htmlFile.filename)}/index.html`
-      : `/api/files/${encodeURIComponent(htmlFile.filename)}`
+      ? bundleUrl(htmlFile.filename)
+      : fileUrl(htmlFile.filename)
     : undefined;
   const src = video
-    ? `/api/files/${encodeURIComponent(video.filename)}`
+    ? fileUrl(video.filename)
     : isBundle
       ? htmlSrc
       : htmlFile
-        ? `/api/files/${encodeURIComponent(htmlFile.filename)}`
+        ? fileUrl(htmlFile.filename)
         : imageFile
-          ? `/api/files/${encodeURIComponent(imageFile.filename)}`
+          ? fileUrl(imageFile.filename)
           : undefined;
   const displayName = video?.originalName ?? htmlFile?.originalName ?? imageFile?.originalName ?? '';
   const displaySize = video?.size ?? htmlFile?.size ?? imageFile?.size ?? 0;
@@ -530,7 +531,7 @@ export const VideoCard = memo(function VideoCard({
                   >
                     {iconRenderable ? (
                       <img
-                        src={`/api/files/${encodeURIComponent(iconFile.filename)}`}
+                        src={fileUrl(iconFile.filename)}
                         alt=""
                         loading="lazy"
                         onError={() => setIconError(true)}

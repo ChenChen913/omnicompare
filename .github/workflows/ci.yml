@@ -125,3 +125,16 @@ jobs:
           name: auth-server-log
           path: auth-server.log
           retention-days: 7
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 校验 compose 配置
+        run: docker compose config --quiet
+
+      # 只构建不推送：验证 Dockerfile 与 standalone 产物在干净环境里可用。
+      # 运行/健康检查需要数据卷与密码，已在本地和发布前手工验证。
+      - name: 构建镜像
+        run: docker build -t omnicompare:ci .

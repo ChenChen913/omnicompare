@@ -201,11 +201,15 @@ Once enabled:
 **Security model boundaries** (please read):
 
 - This is a single-user tool, not multi-tenant: once logged in, you own all data.
-- `/api/files/*` and `/api/bundles/*` are content URLs that **do not require auth** — they serve HTML sandbox iframe
-  subresources and video Range requests, and their names are random UUIDs, i.e. unguessable capability URLs. Do not
-  share those links publicly.
-- Logout only clears the browser cookie (stateless sessions); a copied cookie stays valid until it expires. Change the
-  password if you suspect leakage.
+- `/api/files/*` and `/api/bundles/*` are protected too: either the session cookie or a URL content token
+  (`?ct=` / `/_c/<token>/`) must be present. Tokens are server-signed, expire with the session, and only grant reads —
+  never writes. Sandboxed iframes cannot send cookies, so media and bundle URLs must carry the token. Do not share
+  tokenized URLs publicly.
+- The content token is readable by JavaScript (`omnicompare_content` cookie) so the UI can build media URLs. It does not
+  replace the session; logout or a password change invalidates it. If browser-extension exposure matters, use shorter
+  sessions and sign out when done.
+- Logout only clears the browser cookie (stateless sessions); a copied cookie/token stays valid until it expires. Change
+  the password if you suspect leakage.
 - The reverse proxy's `client_max_body_size` must cover 200MB uploads and `OMNI_IMPORT_MAX_BYTES` for restores.
 - Still put HTTPS and (ideally) IP allowlisting/rate limits in front of it as defense in depth. `public/robots.txt`
   disallows all crawlers by default.
@@ -270,7 +274,7 @@ node scripts/api-regression-test.mjs
 # Backup / restore / data consistency (41 assertions)
 OMNI_DATA_DIR=/tmp/omni-test node scripts/api-backup-test.mjs http://localhost:3000
 
-# Access control (25 assertions): start a second instance with a password
+# Access control (38 assertions): start a second instance with a password
 OMNI_ACCESS_PASSWORD=test-pass-12345 OMNI_DATA_DIR=/tmp/omni-auth PORT=3101 node .next/standalone/server.js
 node scripts/api-auth-test.mjs http://127.0.0.1:3101 test-pass-12345
 

@@ -18,8 +18,8 @@
 7. **测试命令**：
    - `node scripts/api-regression-test.mjs` — 零外部依赖，67 项断言（总数恒定，不随环境漂移）
    - `node scripts/api-backup-test.mjs` — 41 项，备份/恢复/清单损坏/路径穿越
-   - `node scripts/api-auth-test.mjs` — 25 项，访问控制（需带密码实例）
-   - `node scripts/ui-smoke-test.mjs` — 10 项，本地 Edge CDP UI 冒烟（CI 不跑）
+   - `node scripts/api-auth-test.mjs` — 38 项，访问控制与内容令牌（需带密码实例）
+   - `node scripts/ui-smoke-test.mjs` — 11 项，本地 Edge CDP UI 冒烟（支持鉴权实例，CI 不跑）
    - `bash scripts/api-adversarial-test.sh`、`bash scripts/api-v2-smoke-test.sh` — 需 curl + jq + python3
 8. **仓库规模**：
    - `node -e "..."`（统计 `src` 下 .ts/.tsx/.mjs）→ 文件数与行数以当前工作区为准（2026-12 新增鉴权/备份/评测模块后已增长）
@@ -54,7 +54,7 @@
     | `TZ` | 否 | `Asia/Shanghai`（容器内） | 时区 | `docker-compose.yml` |
     | `KEEP` | 否 | `14` | 备份保留份数 | `scripts/backup-data.sh` |
     | `DEST` | 否 | `<仓库>/backups` | 备份输出目录 | `scripts/backup-data.sh` |
-13. **公开 API**：v1 视图端点（`/api/videos*`）、v2 端点（`/api/projects*`）、鉴权端点（`/api/auth/*`）、备份端点（`/api/backup*`、`/api/projects/[id]/export`、`/api/projects/import`）；完整表见 `PROJECT.md` §7。`/api/files/*` 与 `/api/bundles/*` 为 UUID 能力 URL，不校验登录态。
+13. **公开 API**：v1 视图端点（`/api/videos*`）、v2 端点（`/api/projects*`）、鉴权端点（`/api/auth/*`）、备份端点（`/api/backup*`、`/api/projects/[id]/export`、`/api/projects/import`）；完整表见 `PROJECT.md` §7。`/api/files/*` 与 `/api/bundles/*` 需要会话 Cookie 或只读内容令牌（`?ct=` / `/_c/<token>/`），不是完全公开端点。
 14. **已有文档**：`PROJECT.md`（架构/API/二次开发约束）、`README_EN.md`（英文版）、`ROADMAP.md`、`docs/BLUEPRINT.md`、`docs/LESSONS-LEARNED.md`。
 15. **许可证**：MIT，见 `LICENSE`；README 既有「许可证」一节亦声明 MIT。
 
@@ -71,7 +71,7 @@
   - HTML 与 SVG 一律经 iframe `sandbox="allow-scripts"` + 服务端 CSP 沙箱双重隔离。
 - **已知限制 / 明确不做的事**（来源：`PROJECT.md` §10、`README.md`）：
   - 访问控制是**单用户密码**（`OMNI_ACCESS_PASSWORD`，可选），不是多用户/多租户；公网部署仍建议叠加 HTTPS 与 IP 白名单；
-  - `/api/files/*` 与 `/api/bundles/*` 是 UUID 能力 URL，不校验登录态，不要公开分享；
+  - `/api/files/*` 与 `/api/bundles/*` 需要会话 Cookie 或只读内容令牌；令牌会出现在媒体 URL 中，不要公开分享；
   - 进程内互斥锁**仅单进程有效**，项目明确只支持单实例；
   - 上传不支持秒传 / 断点续传；不支持通过 URL 导入（SSRF 风险）；
   - 非静音自动播放会被浏览器拦截，故默认静音。

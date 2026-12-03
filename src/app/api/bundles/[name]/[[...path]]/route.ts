@@ -15,6 +15,7 @@ import path from 'path';
 import { resolveBundleDir } from '@/lib/project-store';
 import { mimeFromExt } from '@/lib/types';
 import { injectHtmlControl } from '@/lib/html-control';
+import { hasValidSession, isAuthEnabled, verifyContentToken } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -26,7 +27,7 @@ const noStore = {
 
 type Ctx = { params: Promise<{ name: string; path?: string[] }> };
 
-export async function GET(_req: NextRequest, { params }: Ctx) {
+export async function GET(req: NextRequest, { params }: Ctx) {
   const { name, path: rawSegments } = await params;
 
   const dir = await resolveBundleDir(name);
@@ -34,8 +35,24 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
     return NextResponse.json({ error: '资源包不存在' }, { status: 404, headers: noStore });
   }
 
-  // 包内路径逐段校验：拒绝 .. / 空字节等危险段；缺省 = 包入口
-  const segments = rawSegments && rawSegments.length > 0 ? rawSegments : ['index.html'];
+  // 鉴权：包内相对资源会继承路径前缀，所以内容令牌放在 `/_c/<token>/` 段里；
+  // 兼容旧的直接路径（会话 Cookie 或 ?ct= 令牌仍可用），但沙箱 iframe 主要走路径令牌。
+  let segments = rawSegments && rawSegments.length > 0 ? [...rawSegments] : ['index.html'];
+  let pathToken: string | null = null;
+  if (segments[0] === '_c' && segments.length >= 2) {
+    pathToken = segments[1];
+    segments = segments.slice(2);
+    if (segments.length === 0) segments = ['index.html'];
+  }
+  if (isAuthEnabled()) {
+    const token = pathToken ?? req.nextUrl.searchParams.get('ct');
+    if (!verifyContentToken(token) && !hasValidSession(req)) {
+      return NextResponse.json(
+        { error: '未登录或内容链接已过期' },
+        { status: 401, headers: noStore },
+      );
+    }
+  }
   for (const seg of segments) {
     if (!seg || seg === '.' || seg === '..' || seg.includes('\0')) {
       return NextResponse.json({ error: '非法的资源路径' }, { status: 400, headers: noStore });
@@ -71,12 +88,16 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
         'Content-Security-Policy': 'sandbox allow-scripts',
         'Content-Disposition': `inline; filename="${isSvg ? 'sandbox.svg' : 'sandbox.html'}"`,
         'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
         'Cache-Control': 'no-store',
       }
     : {
         'Content-Type': mimeFromExt(path.basename(target)),
         'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': 'public, max-age=31536000, immutable',
+        // 启用鉴权后走私有缓存，避免带令牌的资源被共享代理缓存。
+        'Cache-Control': isAuthEnabled()
+          ? 'private, max-age=3600'
+          : 'public, max-age=31536000, immutable',
         // 沙箱 iframe 是 opaque origin：包内 fetch/XHR 到本站算跨源，
         // 没有 ACAO，JSON/GLTF/贴图等资产读不到。
         'Access-Control-Allow-Origin': '*',

@@ -16,6 +16,7 @@
  */
 const BASE = (process.argv[2] ?? 'http://localhost:3001').replace(/\/$/, '');
 const PASSWORD = process.argv[3] ?? process.env.OMNI_ACCESS_PASSWORD ?? '';
+import { strToU8, zipSync } from 'fflate';
 let passed = 0;
 const failures = [];
 
@@ -111,6 +112,7 @@ async function main() {
 
   section('登录：错误密码 / 正确密码');
   let cookie = '';
+  let contentToken = '';
   {
     const wrong = await req('POST', '/api/auth/login', { json: { password: 'definitely-wrong' } });
     check('错误密码 401', wrong.status === 401, `实际 ${wrong.status}`);
@@ -125,11 +127,87 @@ async function main() {
     check('Cookie Path=/', /Path=\//.test(raw), raw);
     cookie = raw.split(';')[0];
 
+    const rawContent = setCookie.find((c) => c.startsWith('omnicompare_content=')) ?? '';
+    check('下发内容只读令牌 Cookie', rawContent.includes('omnicompare_content='), rawContent || setCookie.join(' | '));
+    check('内容令牌不是 HttpOnly（供前端拼 URL）', rawContent.length > 0 && !/HttpOnly/i.test(rawContent), rawContent);
+    contentToken = decodeURIComponent(rawContent.slice(rawContent.indexOf('=') + 1).split(';')[0] || '');
+
     const authed = await req('GET', '/api/projects', { cookie });
     check('携带 Cookie 可访问受保护 API', authed.status === 200, `实际 ${authed.status}`);
 
     const pageAuthed = await req('GET', '/', { cookie });
     check('携带 Cookie 首页正常渲染', pageAuthed.status === 200, `实际 ${pageAuthed.status}`);
+  }
+
+  section('内容访问控制：文件与资源包');
+  {
+    // 先上传一张图，验证 /api/files 的三条路径：无凭证 401 / 会话 Cookie 200 / URL 令牌 200
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nH0AAAAASUVORK5CYII=',
+      'base64',
+    );
+    const imgFd = new FormData();
+    imgFd.append('file', new Blob([png], { type: 'image/png' }), 'auth.png');
+    imgFd.append('slot', '0');
+    const imgUp = await req('POST', '/api/videos/upload', { body: imgFd, cookie });
+    check('登录后可上传内容', imgUp.status === 200, `实际 ${imgUp.status}`);
+    const imageName = imgUp.body?.slots?.[0]?.image?.filename;
+
+    if (imageName) {
+      const anonymous = await req('GET', `/api/files/${encodeURIComponent(imageName)}`);
+      check('无凭证读取文件 → 401', anonymous.status === 401, `实际 ${anonymous.status}`);
+      const viaSession = await req('GET', `/api/files/${encodeURIComponent(imageName)}`, { cookie });
+      check('会话 Cookie 读取文件 → 200', viaSession.status === 200, `实际 ${viaSession.status}`);
+      const viaToken = await req(
+        'GET',
+        `/api/files/${encodeURIComponent(imageName)}?ct=${encodeURIComponent(contentToken)}`,
+      );
+      check('URL 内容令牌读取文件 → 200', viaToken.status === 200, `实际 ${viaToken.status}`);
+      const badToken = await req(
+        'GET',
+        `/api/files/${encodeURIComponent(imageName)}?ct=forged`,
+      );
+      check('伪造内容令牌 → 401', badToken.status === 401, `实际 ${badToken.status}`);
+    } else {
+      check('上传响应包含图片文件名', false, JSON.stringify(imgUp.body).slice(0, 200));
+    }
+
+    // zip 资源包：包内相对资源必须继承 /_c/<token>/ 前缀
+    const zip = zipSync({
+      'index.html': strToU8('<html><body>auth bundle</body></html>'),
+      'style.css': strToU8('body{color:green}'),
+    });
+    const zipFd = new FormData();
+    zipFd.append('file', new Blob([zip], { type: 'application/zip' }), 'auth-bundle.zip');
+    zipFd.append('slot', '0');
+    const zipUp = await req('POST', '/api/videos/upload', { body: zipFd, cookie });
+    const bundleName = zipUp.body?.slots?.[0]?.html?.filename;
+    check('登录后可上传资源包', zipUp.status === 200 && !!bundleName, `实际 ${zipUp.status}`);
+
+    if (bundleName) {
+      const base = `/api/bundles/${encodeURIComponent(bundleName)}`;
+      const plain = await req('GET', `${base}/index.html`);
+      check('无令牌访问资源包 → 401', plain.status === 401, `实际 ${plain.status}`);
+      const signed = await req(
+        'GET',
+        `${base}/_c/${encodeURIComponent(contentToken)}/index.html`,
+      );
+      check('路径令牌访问资源包入口 → 200', signed.status === 200, `实际 ${signed.status}`);
+      check(
+        '资源包入口禁止 Referrer 泄露令牌',
+        /no-referrer/.test(signed.headers.get('referrer-policy') ?? ''),
+        signed.headers.get('referrer-policy') ?? '(空)',
+      );
+      const asset = await req(
+        'GET',
+        `${base}/_c/${encodeURIComponent(contentToken)}/style.css`,
+      );
+      check('路径令牌访问包内资源 → 200', asset.status === 200, `实际 ${asset.status}`);
+      const forged = await req('GET', `${base}/_c/forged/index.html`);
+      check('伪造路径令牌 → 401', forged.status === 401, `实际 ${forged.status}`);
+    }
+
+    await req('DELETE', '/api/videos?all=1', { cookie });
   }
 
   section('CSRF：跨站 Origin 的写请求');

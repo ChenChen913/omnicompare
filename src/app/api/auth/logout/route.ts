@@ -5,7 +5,7 @@
  * 鉴权状态查询见 /api/auth/status。
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { SESSION_COOKIE, sessionCookieOptions } from '@/lib/auth';
+import { CONTENT_COOKIE, SESSION_COOKIE, contentCookieOptions, sessionCookieOptions } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -19,5 +19,6 @@ export async function POST(req: NextRequest) {
   const res = NextResponse.json({ ok: true }, { headers: noStore });
   // maxAge: 0 删除同名 Cookie；path 必须与下发时一致
   res.cookies.set(SESSION_COOKIE, '', { ...sessionCookieOptions(req), maxAge: 0 });
+  res.cookies.set(CONTENT_COOKIE, '', { ...contentCookieOptions(req), maxAge: 0 });
   return res;
 }
