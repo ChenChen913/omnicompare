@@ -163,6 +163,7 @@ export function FocusSinglePlayer({
   customRatio,
   letterboxFill,
   wallRef,
+  suspended = false,
 }: {
   queue: Slot[];
   muted: boolean;
@@ -174,6 +175,8 @@ export function FocusSinglePlayer({
   customRatio?: { w: number; h: number };
   letterboxFill: LetterboxFill;
   wallRef: React.RefObject<HTMLDivElement | null>;
+  /** 剪辑工作台打开时暂停当前播放器，关闭后保留进度（不自动续播） */
+  suspended?: boolean;
 }) {
   const videos = useMemo(
     () => queue.filter((slot): slot is VideoSlot => !!slot.video),
@@ -436,6 +439,30 @@ export function FocusSinglePlayer({
     },
     [],
   );
+
+  /** 剪辑工作台叠在上层时暂停底层播放器，避免双份音频/解码；关闭后恢复原先的播放/暂停状态。 */
+  const wasSuspendedRef = useRef(false);
+  const resumeAfterSuspendRef = useRef(false);
+  useEffect(() => {
+    if (suspended) {
+      if (!wasSuspendedRef.current) {
+        wasSuspendedRef.current = true;
+        const active = effectiveKey ? videoElsRef.current.get(effectiveKey) : null;
+        resumeAfterSuspendRef.current = Boolean(active && !active.paused) || playingKey === effectiveKey;
+      }
+      for (const el of videoElsRef.current.values()) el.pause();
+      for (const bg of bgVideoElsRef.current.values()) bg.pause();
+      const timer = window.setTimeout(() => setPlayingKey(null), 0);
+      return () => window.clearTimeout(timer);
+    }
+    if (!wasSuspendedRef.current) return;
+    wasSuspendedRef.current = false;
+    if (!resumeAfterSuspendRef.current) return;
+    resumeAfterSuspendRef.current = false;
+    const key = activeKeyRef.current;
+    const active = key ? videoElsRef.current.get(key) : null;
+    if (active) void active.play().catch(() => {});
+  }, [suspended, effectiveKey, playingKey]);
 
   const next = useCallback(() => {
     const list = videosRef.current;

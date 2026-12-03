@@ -8,6 +8,7 @@ import { deleteFile, readProject, withProjectLock, writeProject } from '@/lib/pr
 import { resolveProjectId } from '@/lib/v2-project-param';
 import { ASPECT_RATIOS, AspectRatio, TITLE_MAX } from '@/lib/types';
 import { mergeEval, parseEvalPatch, type EvalPatch } from '@/lib/eval';
+import { pruneConfig } from '@/lib/video-edit/project';
 
 export const dynamic = 'force-dynamic';
 
@@ -99,6 +100,8 @@ export async function DELETE(req: NextRequest, { params }: Ctx) {
 
     const [removed] = project.items.splice(index, 1);
     project.items = project.items.map((it, i) => (it.order === i ? it : { ...it, order: i }));
+    // 视频被删除时同步清理剪辑配置里的引用，避免备份/旧客户端继续拿到死链
+    if (project.edit) project.edit = pruneConfig(project, project.edit).config;
     project.updatedAt = new Date().toISOString();
     await writeProject(project);
 

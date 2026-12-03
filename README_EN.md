@@ -60,6 +60,7 @@ renamed once images and HTML pages joined videos.
 - **Background music**: one project-level BGM track, supporting MP3 / WAV / FLAC / M4A / AAC / OGG (≤50MB each). Upload it from the "Music" button in the top bar (a status dot appears once set; clicking again replaces it); volume and removal live in the Background music section of the "Play" panel, stored per project. Focus mode adds a one-click "loop from the start" button in the bottom-right corner: videos and the music rewind together, start in sync, and loop — built for screen recording.
 - **Auto-fit viewport**: in matrix mode, when the wall grows taller than the viewport, it scales down proportionally until everything fits on screen (screenshots and recordings capture it all); always on in Focus mode. The one-by-one player uses the same project frame ratio as the matrix, fills the available viewport height and derives width from the ratio (no fixed width cap, so 2K/4K screens are no longer clamped at 1280px); every video keeps the same frame size, the current letterbox fill (black bars or blur) applies, the model badge is pinned to the frame's top-left (including the filled area, white background and black text), and playback controls stay fixed below the frame. It starts paused: click play or press Space; a motion menu in the control bar offers slide-in from the right, slide-in from below, zoom, fade and off, while a speed button opens a slider for 0.5×–2× (default 0.75×); it is not part of matrix measurement.
 - **Recommended recording sizes**: keep all videos in one project at the same size when possible. For 16:9 landscape, prefer **1920×1080** (2560×1440 / 3840×2160 also work); for 21:9 use 2560×1080 or 3440×1440; for 9:16 portrait use 1080×1920, 4:5 use 1080×1350, and 1:1 use 1080×1080. Mixed ratios are padded with the current fill setting and never stretched.
+- **Video editing workbench (new)**: open it with the scissors button at the bottom-right of Focus mode. It reads the project's original videos, orders clips by model, sets per-clip in/out points, builds a static 2×2 intro card, adds model name/version/cost/latency/rating/notes text layers and a clip progress indicator, and supports none / fade / zoom / slide transitions plus global or per-clip text styles. The final file is composed by **server-side FFmpeg** and exported as MP4 (H.264, 1920×1080, 30fps, AAC or muted) — no OBS screen capture. The edit config is stored with the project; old projects are initialized from their existing videos. See [`docs/VIDEO-EDITOR-EN.md`](./docs/VIDEO-EDITOR-EN.md).
 - **Two Focus-mode layouts**: the default matrix keeps multiple results side by side; the bottom-right "Single" switch plays videos one at a time in current matrix order. It starts paused and can begin from a click on the picture / play button or the Space key, with auto-advance, previous / next, pause / resume, index and a continuous-play toggle. The queue is derived from the current matrix order and contains videos only; each file is played directly with no transcode or composition, and the last video stops on its end frame instead of looping. If playback is blocked, a "Click to play" prompt appears. Intended for recording each result large with an external screen recorder.
 - **Persistent top-bar settings modals**: Layout, Playback, Title, Fill and Watermark share one centered modal at a time. Close it with the top-right X, a click on the surrounding overlay, or Esc. Toggling a switch or changing size, weight, color, speed or volume no longer closes it. On narrow screens the modal stays inside the viewport and its body scrolls.
 - **Implicit controls**: video progress bars and play buttons are hidden by default and appear only while the pointer hovers over a card; during Focus-mode playback they never appear, keeping recordings clean.
@@ -118,6 +119,10 @@ The server reads the following environment variables (all optional; without them
 | `OMNI_SESSION_DAYS` | No | `30` | Session and content-token lifetime in days (1–365) |
 | `OMNI_TRUST_PROXY` | No | `0` (forwarded headers ignored) | Number of trusted reverse-proxy hops: `1` for Nginx/Caddy, `2` for Cloudflare + Nginx. Login rate limiting is per real IP only when this is set |
 | `OMNI_DATA_DIR` | No | `<repo>/data` | Data directory; `/app/data` in Docker |
+| `OMNI_FFMPEG_PATH` | No | `ffmpeg` on PATH | FFmpeg executable used by the video editor; bundled in the Docker image |
+| `OMNI_FFPROBE_PATH` | No | `ffprobe` on PATH | Reads duration/resolution/audio; bundled in the Docker image |
+| `OMNI_EDIT_FONT` | No | auto-detect CJK font | Font file for text layers and the intro; the Docker image uses Noto Sans CJK |
+| `OMNI_EDIT_THREADS` | No | `2` | FFmpeg thread count per export, to limit CPU contention |
 | `OMNI_IMPORT_MAX_BYTES` | No | `4294967296` (4GB) | Import archive size cap; the reverse proxy's `client_max_body_size` must be at least this |
 | `PORT` | No | `3000` | Production listen port |
 | `NODE_ENV` | No | `production` | Injected by `bun run start` |
@@ -178,6 +183,13 @@ docker compose logs -f
 The image is a multi-stage build; the runtime is `node:24-slim` plus the standalone output, without source or
 dependencies. A health check probes `/api` every 30 seconds (a public read-only health endpoint; do not switch it to
 `/api/videos`, which returns 401 once a password is set).
+
+**Extra dependencies for video export**: the runtime image installs `ffmpeg` and `fonts-noto-cjk` (CJK fonts are
+required for the 2×2 intro, Chinese model names, and text layers), so the image is somewhat larger than a plain Node
+image. Builds in mainland China can pass `--build-arg APT_MIRROR=mirrors.aliyun.com`; the default remains the official
+Debian mirror for CI. Bare-metal deployments must install FFmpeg themselves or point `OMNI_FFMPEG_PATH` /
+`OMNI_FFPROBE_PATH` at the executables; when tools are missing the export API returns a clear error instead of silently
+producing an empty file.
 
 Without Docker:
 
@@ -304,8 +316,20 @@ bun run build        # production build (with a standalone copy self-check)
 #    Run it against a test instance only, e.g. OMNI_DATA_DIR=/tmp/omni-test bun run dev
 node scripts/api-regression-test.mjs
 
-# Backup / restore / data consistency (41 assertions)
+# Backup / restore / data consistency (37 assertions, including edit config round-trip)
 OMNI_DATA_DIR=/tmp/omni-test node scripts/api-backup-test.mjs http://localhost:3000
+
+# Video editor pure logic (normalization/timeline/transitions/project sync; 31 assertions)
+bun scripts/video-edit-unit-test.mjs
+
+# Video editor FFmpeg end-to-end (real media; ffmpeg/ffprobe required; 28 assertions)
+OMNI_FFMPEG_PATH=/path/to/ffmpeg OMNI_FFPROBE_PATH=/path/to/ffprobe bun scripts/video-edit-export-test.mjs
+
+# Video editor API end-to-end (server must be running; 32 assertions incl. export/cancel/missing refs)
+OMNI_DATA_DIR=/tmp/omni-test bun scripts/video-edit-api-test.mjs http://localhost:3000
+
+# Video editor UI smoke (Edge/Chromium; requires a test project with 4 videos)
+OMNI_EDIT_UI_PROJECT=test-edit bun scripts/video-editor-ui-test.mjs http://127.0.0.1:3210
 
 # Evaluation summary statistics (36 assertions, pure functions; bun runs the .ts module)
 bun scripts/eval-stats-test.mjs
@@ -403,6 +427,10 @@ so it never drifts silently). For production, use `PORT=8080 bun run start`.
 - **No cross-browser test matrix**: the UI uses newer CSS features such as `aspect-ratio`, `scrollbar-gutter`, and `100dvh`. Recent versions of Chrome / Edge / Safari / Firefox are recommended.
 - **Assets inside a zip bundle are served by plain file reads**, without Range support for video-sized assets. Do not put large videos in a bundle.
 - **Evaluation stays deliberately lightweight**: human ratings and summaries only — no automatic judging, billing reconciliation, or cross-project analytics.
+- **Video export is not "lossless in every case"**: the 2×2 grid, text, transitions, and resolution/frame-rate normalization require a re-encode. Stream Copy is only possible when every input already matches the output and no composition is needed; the current UI always performs one high-quality H.264 encode (CRF 18). Output is fixed at 1920×1080 / 30fps / MP4 / H.264; 4K, 60fps, H.265, and custom bitrate are not exposed, and requesting them returns an explicit error rather than a silent fallback.
+- **The editor preview is DOM/CSS approximation**: text metrics, transitions, and the 2×2 intro in the browser are close to, but not pixel-identical with, the FFmpeg output. The exported file is authoritative.
+- **One in-process export queue per instance**: at most 3 queued jobs plus 1 running job; restarting the server loses in-flight jobs. There is no Redis/database/distributed queue. Finished files older than 24 hours are cleaned up, so download them promptly.
+- **No decode sandbox for uploaded media**: ffmpeg/ffprobe read user-uploaded files directly, and malformed media remains a decoder attack surface. Deploy behind a container or low-privilege process with CPU, memory, and disk limits; `OMNI_EDIT_THREADS` limits threads, not cgroups.
 
 ## Contributing
 

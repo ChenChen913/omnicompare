@@ -260,6 +260,25 @@ async function main() {
     Array.isArray(listAfterCreate.json) && listAfterCreate.json.some((p) => p.id === projectId),
   );
 
+  console.log('\n=== 1b. 容器内真实 FFmpeg 剪辑导出 ===');
+  try {
+    const smokeSrc = path.join(import.meta.dirname, 'docker-edit-smoke.mjs');
+    docker(['cp', smokeSrc, `${activeContainer}:/tmp/rt-edit-smoke.mjs`]);
+    const r = spawnSync(
+      'docker',
+      ['exec', activeContainer, 'node', '/tmp/rt-edit-smoke.mjs', cookie, projectId],
+      { encoding: 'utf8', timeout: 240_000 },
+    );
+    const line = (r.stdout ?? '').trim().split('\n').pop();
+    if (!line) throw new Error(`容器内剪辑冒烟无输出：${(r.stderr ?? '').slice(-2000)}`);
+    const result = JSON.parse(line);
+    for (const item of result.checks ?? []) check(`容器内剪辑：${item.name}`, item.ok, item.detail);
+    if (result.error) check('容器内剪辑冒烟无异常', false, result.error);
+    if (result.size) console.log(`       成片 ${result.size} bytes，时长 ${result.duration}s`);
+  } catch (err) {
+    check('容器内剪辑冒烟执行', false, String(err.message).slice(0, 2000));
+  }
+
   const backup = await http('GET', '/api/backup', { cookie, raw: true });
   const isZip = backup.buf.subarray(0, 2).toString('latin1') === 'PK';
   check('实例备份返回 zip', backup.status === 200 && isZip, `实际 ${backup.status}`);

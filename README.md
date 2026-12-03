@@ -56,6 +56,7 @@ $ bun run dev
 - **批量播放控制**：同时播放 / 暂停 / 循环 / 全局静音 / 倍速。纯 HTML 项目没有播放语义，主动作自动变为「刷新全部」。专注模式下空格 / F 键一键切换：视频与背景音乐从头同步起播 ⇄ 全部暂停，录屏全程无需鼠标入镜。「播放」菜单另提供「全部归零并暂停 / 全部归零并播放」：视频进度归零、网页重新载入、背景音乐归零（专注模式下 R 键 = 归零并暂停）。
 - **背景音乐**：项目级单轨 BGM，支持 MP3 / WAV / FLAC / M4A / AAC / OGG（单个 ≤50MB）；顶栏「音乐」按钮直接上传（已设置时带状态圆点，点击即更换），音量与移除收在顶栏「播放」面板的背景音乐区，随项目保存。专注模式右下角还有一键「从头循环播放」：视频与背景音乐同步归零起播并循环，适配录屏场景。
 - **自动适配视口**：矩阵模式下整墙高度超出视口时自动等比缩小到恰好同屏（截图 / 录屏全入镜），专注模式恒定生效；逐个视频模式使用与矩阵一致的项目画框比例，画框高度吃满可用视口、宽度按比例反推（无固定宽度上限，2K/4K 屏不会再被 1280px 截断），所有视频同尺寸，按当前「黑边填充」设置留黑边或模糊填充，模型标识固定在画框左上角（含填充区，白底黑字），控制条固定在画框下方；进入时默认暂停，点播放 / 按空格开始，底部动效菜单提供横向滑入 / 纵向滑入 / 缩放 / 淡入 / 关闭，旁边的速度按钮可用滑块在 0.5×–2× 之间调快慢（默认 0.75×），不做矩阵测量。
+- **视频剪辑工作台（新）**：专注模式右下角剪刀按钮打开。直接读取项目里的原始视频，按模型顺序拼接、设置每段入点/出点、生成四宫格静态片头、添加模型名称/版本/成本/耗时/评分/备注文字层与片段进度指示器，支持无转场/淡入淡出/缩放/滑动转场和全局或单片段样式。成片由**服务端 FFmpeg** 合成，输出 MP4（H.264、1920×1080、30fps、AAC 或静音），不需要 OBS 二次录屏。配置随项目保存，旧项目无剪辑配置时自动按现有视频初始化。详见 [`docs/VIDEO-EDITOR.md`](./docs/VIDEO-EDITOR.md)。
 - **专注模式两种展陈**：默认矩阵同时看多个结果；右下角「逐个」让视频按当前矩阵顺序逐个播放，进入时默认暂停，支持点画面 / 播放键或空格开始、自动连播、手动上一个 / 下一个、暂停 / 继续、序号与连播开关。播放队列直接由当前矩阵顺序派生，只收视频；原始文件直连播放，不转码、不合成，最后一个播完停在结束帧不循环。播放被浏览器拦截时会给出「点击播放」入口。适合用外部录屏软件逐个录制大画面。
 - **录制尺寸建议**：同一项目四路视频尽量统一尺寸。横屏 16:9 首选 **1920×1080**（也可 2560×1440 / 3840×2160）；超宽 21:9 用 2560×1080 或 3440×1440；竖屏 9:16 用 1080×1920，4:5 用 1080×1350，1:1 用 1080×1080。混用比例时会按当前填充设置补边，不会拉伸画面。
 - **顶栏设置弹窗连续调参**：布局、播放、标题、填充、水印统一为居中弹窗，同一时间只开一个；右上角叉号或点击四周遮罩空白处关闭，Esc 也可关闭。改开关、字号、字重、颜色、倍速、音量等不会自动关闭。窄屏弹窗限制在视口内，内容区可滚动。
@@ -95,6 +96,7 @@ bun run dev
 8. **移除**：卡片右下角垃圾桶删单个；顶栏垃圾桶清空全部（需确认，不可恢复）。
 9. **记评测**：点卡片信息行的星标按钮，填 Prompt / 模型 / 评分 / 优缺点等；侧栏「评测汇总」看平均分与最佳结果，可导出 CSV 或按评分重排。
 10. **备份与迁移**：侧栏「管理 → 导出项目 ZIP」导出单个项目；「库」视图右上角可下载整实例备份、导入备份（导入只新增，不覆盖现有项目）。
+11. **直接出对比片**：进入专注模式 → 右下角剪刀 → 在右侧调整片段顺序/入出点/转场/片头/文字 → 点「导出完整视频」。导出在服务端 FFmpeg 完成，左侧预览用 DOM 近似，文字/四宫格/转场在成片中都会真正烧录；预览与导出存在字体度量和转场细节差异，以导出为准。详见 [`docs/VIDEO-EDITOR.md`](./docs/VIDEO-EDITOR.md)。
 
 zip 页面包的要求：包内根级必须有 `index.html`，页面内请用相对路径引用资源（绝对路径 `/x` 会落到主站而不是包内），资产扩展名走白名单，解压后总量 ≤120MB、文件数 ≤300。
 
@@ -109,6 +111,10 @@ zip 页面包的要求：包内根级必须有 `index.html`，页面内请用相
 | `OMNI_SESSION_DAYS` | 否 | `30` | 会话与内容令牌有效期（1–365 天） |
 | `OMNI_TRUST_PROXY` | 否 | `0`（不信任转发头） | 反向代理层数：`1` = 前面有 1 层代理（Nginx/Caddy），`2` = 两层（Cloudflare + Nginx）。只有设置后登录限流才按真实 IP 分桶，详见下文 |
 | `OMNI_DATA_DIR` | 否 | `<项目根>/data` | 数据目录；Docker 中默认 `/app/data` |
+| `OMNI_FFMPEG_PATH` | 否 | `ffmpeg`（PATH） | 剪辑导出使用的 ffmpeg 可执行文件；Docker 镜像已内置 |
+| `OMNI_FFPROBE_PATH` | 否 | `ffprobe`（PATH） | 读取视频时长/分辨率/音轨；Docker 镜像已内置 |
+| `OMNI_EDIT_FONT` | 否 | 自动探测系统 CJK 字体 | 文字图层/片头字体文件路径；Docker 镜像使用 Noto Sans CJK |
+| `OMNI_EDIT_THREADS` | 否 | `2` | 单次导出允许 ffmpeg 使用的线程数；用于限制容器 CPU 争抢 |
 | `OMNI_IMPORT_MAX_BYTES` | 否 | `4294967296`（4GB） | 导入备份包体积上限；反向代理的 `client_max_body_size` 要不小于它 |
 | `PORT` | 否 | `3000` | 生产监听端口 |
 | `NODE_ENV` | 否 | `production` | 由 `bun run start` 注入 |
@@ -137,8 +143,9 @@ zip 页面包的要求：包内根级必须有 `index.html`，页面内请用相
 ```text
 data/
 ├── projects/<项目 id>/
-│   ├── manifest.json     # 项目清单（标题、顺序、布局、设置、评测信息）
+│   ├── manifest.json     # 项目清单（标题、顺序、布局、设置、评测信息、剪辑配置）
 │   └── files/            # 视频、图片、HTML、图标、BGM、zip 页面包目录
+├── exports/<任务 id>/   # 剪辑导出产物：out.mp4 + meta.json（24 小时后清理）
 └── uploads/              # v1 遗留目录（迁移后仅剩 .bak，不建议依赖）
 ```
 
@@ -165,6 +172,8 @@ docker compose logs -f
 ```
 
 镜像为多阶段构建，运行时是 `node:24-slim` 加 standalone 产物，不含源码与依赖。健康检查每 30s 探测 `/api`（公开的只读健康端点；不要改成 `/api/videos`，启用密码后它会 401）。
+
+**剪辑导出的额外依赖**：运行镜像已安装 `ffmpeg` 与 `fonts-noto-cjk`（四宫格片头、中文模型名和文字层需要 CJK 字体），因此镜像会比纯 Node 版大一些（本机构建实测约 1.29GB）。国内网络构建可以加 `--build-arg APT_MIRROR=mirrors.aliyun.com` 使用阿里云 Debian 源；默认仍用官方源以适配 CI。没有 Docker 的裸机部署需要自行安装 FFmpeg，或通过 `OMNI_FFMPEG_PATH` / `OMNI_FFPROBE_PATH` 指向可执行文件；缺少工具时导出接口会返回明确错误，不会静默产出空文件。
 
 不用 Docker 时：
 
@@ -255,6 +264,8 @@ src/
 │   │   ├── top-bar.tsx           # 顶栏（品牌行 + 功能行：布局/播放/标题/填充/水印菜单）
 │   │   ├── settings-popover.tsx  # 顶栏统一设置弹窗（居中 + 右上角关闭 + 遮罩关闭 + 单面板互斥）
 │   │   ├── focus-single-player.tsx # 专注模式逐个视频播放器（固定画框、手动起播、自动连播）
+│   │   ├── video-editor.tsx      # 剪辑工作台（片段/片头/文字/转场/导出）
+│   │   ├── video-edit-preview.tsx # 成片 DOM 预览（按需挂载当前片段）
 │   │   ├── sidebar.tsx           # 侧栏（项目卡/管理/导出/视图导航/窗格列表/评测汇总入口）
 │   │   ├── eval-dialog.tsx       # 人工评测编辑弹窗
 │   │   ├── eval-summary-dialog.tsx # 评测汇总（按模型统计 / CSV 导出 / 按评分排序）
@@ -273,13 +284,14 @@ src/
     ├── project-store.ts          # v2 存储核心：项目锁、原子写、zip 流式解包、流式落盘
     ├── video-store.ts            # v1 兼容门面
     ├── v1-project-param.ts       # v1 的 ?project= 解析（含鉴权）
-    └── v2-project-param.ts       # v2 的 [id] 解析（含鉴权）
+    ├── v2-project-param.ts       # v2 的 [id] 解析（含鉴权）
+    └── video-edit/               # 剪辑：types/normalize/timeline/project/ffmpeg/jobs
 scripts/                          # 构建辅助、死代码扫描、测试、备份
 data/                             # 运行时数据（gitignore）
 standalone.html                   # 免部署单页精简版
 ```
 
-架构决策、数据流、API 参考与二次开发约束见 [PROJECT.md](./PROJECT.md)；产品演进蓝图见 [docs/BLUEPRINT.md](./docs/BLUEPRINT.md)；待办与排期见 [ROADMAP.md](./ROADMAP.md)；踩坑记录见 [docs/LESSONS-LEARNED.md](./docs/LESSONS-LEARNED.md)；录制画质基线与测量方法见 [docs/RECORDING-QUALITY.md](./docs/RECORDING-QUALITY.md)。
+架构决策、数据流、API 参考与二次开发约束见 [PROJECT.md](./PROJECT.md)；产品演进蓝图见 [docs/BLUEPRINT.md](./docs/BLUEPRINT.md)；待办与排期见 [ROADMAP.md](./ROADMAP.md)；踩坑记录见 [docs/LESSONS-LEARNED.md](./docs/LESSONS-LEARNED.md)；录制画质基线与测量方法见 [docs/RECORDING-QUALITY.md](./docs/RECORDING-QUALITY.md)；剪辑工作台用法、架构与限制见 [docs/VIDEO-EDITOR.md](./docs/VIDEO-EDITOR.md)。
 
 ## 开发
 
@@ -295,7 +307,19 @@ bun run build        # 生产构建（含 standalone 拷贝自检）
 #    建议用 OMNI_DATA_DIR 指向临时目录：OMNI_DATA_DIR=/tmp/omni-test bun run dev
 node scripts/api-regression-test.mjs
 
-# 备份 / 恢复 / 数据一致性（41 项）；需要能直接访问测试实例的数据目录
+# 剪辑纯逻辑（归一化/时间轴/转场/项目同步；31 项）
+bun scripts/video-edit-unit-test.mjs
+
+# 剪辑 FFmpeg 合成端到端（真实生成媒体，需要 ffmpeg/ffprobe；28 项）
+OMNI_FFMPEG_PATH=/path/to/ffmpeg OMNI_FFPROBE_PATH=/path/to/ffprobe bun scripts/video-edit-export-test.mjs
+
+# 剪辑 API 端到端（需先启动服务；32 项，包含导出/取消/失效引用）
+OMNI_DATA_DIR=/tmp/omni-test bun scripts/video-edit-api-test.mjs http://localhost:3000
+
+# 剪辑工作台 UI 冒烟（Edge/Chromium；需要一个含 4 个视频的测试项目）
+OMNI_EDIT_UI_PROJECT=test-edit bun scripts/video-editor-ui-test.mjs http://127.0.0.1:3210
+
+# 备份 / 恢复 / 数据一致性（37 项，含剪辑配置随项目还原）；需要能直接访问测试实例的数据目录
 OMNI_DATA_DIR=/tmp/omni-test node scripts/api-backup-test.mjs http://localhost:3000
 
 # 评测汇总统计口径（36 项，纯函数；Node 不能直接 import .ts，用 bun 跑）
@@ -378,6 +402,10 @@ A：开发用 `PORT=3001 bun run dev`（脚本会明确提示"端口取自环境
 - **未做跨浏览器测试矩阵**：界面用到 `aspect-ratio`、`scrollbar-gutter`、`100dvh` 等较新的 CSS 特性，建议使用近期版本的 Chrome / Edge / Safari / Firefox。
 - **zip 包内资源走文件系统顺序读取**，没有做视频级资产的 Range 支持；包内不要塞大视频。
 - **评测能力刻意保持轻量**：只有人工评分与汇总，没有自动评测、模型计费对账或跨项目统计。
+- **剪辑导出不是“全场景无损”**：四宫格、文字、转场、统一分辨率/帧率都会触发重新编码；只有完全同编码参数且无需合成时才存在 Stream Copy 的可能，当前 UI 固定走一次高质量 H.264 重编码（CRF 18）。输出固定 1920×1080 / 30fps / MP4 / H.264，4K、60fps、H.265 与自定义码率尚未开放，请求这些参数会明确报错而不是静默降级。
+- **剪辑预览是 DOM/CSS 近似**：左侧预览用浏览器 `<video>` 和 CSS 近似文字、转场、四宫格；最终成片由 FFmpeg 的字体度量和 xfade 生成，两者不保证逐像素一致，以导出文件为准。
+- **剪辑导出单实例单并发**：任务队列在进程内（最多 3 个等待 + 1 个处理），服务重启会丢失进行中的任务；没有 Redis/数据库/分布式队列。超过 24 小时的成片会被清理，需要及时下载。
+- **剪辑解码没有沙箱**：ffmpeg/ffprobe 直接读取用户上传文件，畸形媒体仍是解码器攻击面；对外部署请使用容器/低权限进程，并限制 CPU、内存和磁盘（`OMNI_EDIT_THREADS` 只限制线程数，不是 cgroup）。
 
 ## 如何贡献
 

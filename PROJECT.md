@@ -27,6 +27,7 @@
 - **暗 / 亮双主题**：暗色默认，全界面语义化配色，一键切换
 - **服务端多项目持久化**：内容文件与清单按项目存服务器，刷新页面、换设备打开均不丢失
 - **缩减保护**：减少内容位数时，若会移除已有内容，弹出确认框明确告知将删除的数量
+- **视频剪辑工作台**：专注模式右下角剪刀入口；按项目原始视频生成单模型顺序片，支持入/出点、四宫格静态片头、文字/模型信息、进度条、淡入淡出/缩放/滑入转场，由服务端 FFmpeg 编码 MP4；配置存 `Project.edit`，详见 [docs/VIDEO-EDITOR.md](./docs/VIDEO-EDITOR.md)
 
 ## 2. 技术栈
 
@@ -442,6 +443,13 @@ DEST=/var/backups bash scripts/backup-data.sh
 | `DELETE /api/projects/[id]/items/[itemId]` | — | `{ items }`（其余条目紧凑重排，文件同步删除） | 404 |
 | `PATCH /api/projects/[id]/layout` | JSON：`{ mode: 'auto' }` 或 `{ rows, cols }`（容量 ≥ max(slotCount, 条目数)） | 更新后的项目 | 400 / 404 |
 | `PATCH /api/projects/[id]/settings` | JSON：`{ aspectRatio?, customRatio?(null 清除，宽高需为 0-10000 的有限正数), showTitles?, showInfo?, loop?, muted?, playbackRate?(0.5/1/1.25/1.5/2), letterboxFill?(base/blur) }` | 更新后的项目 | 400 / 404 |
+| `GET /api/projects/[id]/edit` | — | `{ config, missing, hasSavedConfig, videos }`；`videos` 含服务端 ffprobe 时长（单文件 20s 超时，并发 4），旧项目自动按视频初始化配置但不写回 | 400 / 404 |
+| `PATCH /api/projects/[id]/edit` | JSON：完整 `EditConfig` | 归一化后的配置；非法文件名/尺寸/帧率/编码明确 400；失效视频引用被过滤 | 400 / 404 |
+| `GET /api/projects/[id]/edit/export` | — | 本项目导出任务数组 | 400 / 404 |
+| `POST /api/projects/[id]/edit/export` | JSON：`{ config }` | 202 + 任务；单项目已有进行中任务 409，队列满 429，4K/60fps/H.265 400 | 400 / 404 / 409 / 429 |
+| `GET /api/projects/[id]/edit/export/[jobId]` | — | 任务状态/进度/大小/时长/错误 | 404 |
+| `DELETE /api/projects/[id]/edit/export/[jobId]` | — | 取消等待/处理中任务 | 404 |
+| `GET /api/projects/[id]/edit/export/[jobId]/download` | — | MP4 流（`Content-Disposition` UTF-8 文件名） | 404 / 409（未完成） |
 
 ## 8. 数据持久化与备份
 

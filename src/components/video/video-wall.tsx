@@ -13,7 +13,7 @@
  * BGM 管理、键盘快捷键与整体布局编排。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { LayoutGrid, Maximize2, Pause, Play, Shrink, UploadCloud } from 'lucide-react';
+import { LayoutGrid, Maximize2, Pause, Play, Scissors, Shrink, UploadCloud } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTheme } from 'next-themes';
 import {
@@ -57,6 +57,7 @@ import { ProjectLibrary } from './wall/project-library';
 import { PromptBar } from './wall/prompt-bar';
 import { WatermarkLayer } from './wall/watermark-layer';
 import { FocusSinglePlayer } from './wall/focus-single-player';
+import { VideoEditor } from './wall/video-editor';
 import {
   CreateProjectDialog,
   NotesDialog,
@@ -130,6 +131,9 @@ export function VideoWall() {
   const [mode, setMode] = useState<'studio' | 'focus'>('studio');
   /** 专注模式展示方式：matrix = 原有矩阵同屏；single = 逐个视频按原始比例适配显示 */
   const [focusDisplay, setFocusDisplay] = useState<'matrix' | 'single'>('matrix');
+  const [editorOpen, setEditorOpen] = useState(false);
+  /** 打开剪辑台前正在播放的矩阵视频，关闭后恢复播放（逐个播放器由 suspended 自行保留进度） */
+  const editorResumeRef = useRef<HTMLVideoElement[]>([]);
   /** workspace = 内容矩阵；library = 项目库（侧栏「库」入口，SPA 内切换） */
   const [view, setView] = useState<'workspace' | 'library'>('workspace');
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -1307,8 +1311,26 @@ export function VideoWall() {
 
   /** 退出专注时恢复默认矩阵，下一次进入仍从四个并排开始 */
   const exitFocus = useCallback(() => {
+    setEditorOpen(false);
     setFocusDisplay('matrix');
     setMode('studio');
+  }, []);
+
+  /** 打开剪辑工作台：先记住矩阵中正在播放的视频，关闭后恢复；逐个播放器用 suspended 保留进度 */
+  const openEditor = useCallback(() => {
+    editorResumeRef.current =
+      focusDisplay === 'matrix' ? getActiveVideos().filter((video) => !video.paused) : [];
+    for (const video of getActiveVideos()) video.pause();
+    setEditorOpen(true);
+  }, [focusDisplay, getActiveVideos]);
+
+  const closeEditor = useCallback(() => {
+    setEditorOpen(false);
+    const resume = editorResumeRef.current;
+    editorResumeRef.current = [];
+    window.setTimeout(() => {
+      for (const video of resume) void video.play().catch(() => {});
+    }, 0);
   }, []);
 
   // 进入专注：卸载网页等开始；离开专注：恢复挂载（之前卸载过则重载自动播放）
@@ -1918,6 +1940,18 @@ export function VideoWall() {
           data-focus-buttons
           className="pointer-events-none fixed bottom-5 right-5 z-50 flex flex-col items-end gap-3"
         >
+          {hasVideo && focusQueue.length > 0 && (
+            <button
+              type="button"
+              onClick={openEditor}
+              title="打开视频剪辑工作台"
+              aria-label="打开视频剪辑工作台"
+              className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full border border-border/60 bg-card/70 text-muted-foreground opacity-60 shadow-lg backdrop-blur transition-all hover:bg-card hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+            >
+              <Scissors className="h-[18px] w-[18px]" aria-hidden />
+            </button>
+          )}
+
           {focusDisplay === 'matrix' && (
             <button
               type="button"
@@ -2124,6 +2158,7 @@ export function VideoWall() {
               customRatio={settings.customRatio}
               letterboxFill={settings.letterboxFill}
               wallRef={wallRef}
+              suspended={editorOpen}
             />
           ) : (
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
@@ -2351,6 +2386,13 @@ export function VideoWall() {
               : { watermarkText: text },
           );
         }}
+      />
+
+      <VideoEditor
+        open={editorOpen}
+        onClose={closeEditor}
+        projectId={projectId}
+        projectName={projectName}
       />
     </div>
   );

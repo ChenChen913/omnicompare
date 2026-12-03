@@ -121,6 +121,15 @@ async function main() {
     check('评测信息写入成功', patch.status === 200 && patch.body?.slots?.[0]?.eval?.rating === 5);
     check('评测字段完整', patch.body?.slots?.[0]?.eval?.model === 'GPT-Test' && patch.body?.slots?.[0]?.eval?.tags?.length === 2);
     check('标题同时保存', patch.body?.slots?.[0]?.title === '模型 A 的结果');
+    const edit = await req('PATCH', `/api/projects/${encodeURIComponent(p1)}/edit`, {
+      json: {
+        config: {
+          intro: { enabled: true, duration: 3, topic: '备份里的剪辑配置' },
+          textStyle: { fontSize: 44, color: '#abcdef' },
+        },
+      },
+    });
+    check('项目剪辑配置写入成功', edit.status === 200 && edit.body?.config?.intro?.duration === 3, `${edit.status} ${JSON.stringify(edit.body)}`);
   }
 
   section('单项目导出 ZIP');
@@ -145,6 +154,7 @@ async function main() {
     check('backup.json 元数据正确', meta.format === 'omnicompare-backup' && meta.kind === 'project' && meta.projects?.[0]?.id === p1);
     const manifest = JSON.parse(Buffer.from(entries[`projects/${p1}/manifest.json`] ?? []).toString('utf8'));
     check('清单保留评测信息', manifest.items?.[0]?.eval?.rating === 5);
+    check('清单保留剪辑配置', manifest.edit?.intro?.topic === '备份里的剪辑配置', JSON.stringify(manifest.edit));
   }
 
   section('导入预览（dryRun 不落盘）');
@@ -178,6 +188,8 @@ async function main() {
     check('条目数量还原', detail.body?.items?.length === 1);
     check('标题还原', item?.title === '模型 A 的结果');
     check('评测信息还原', item?.eval?.model === 'GPT-Test' && item?.eval?.rating === 5 && item?.eval?.costUSD === 0.02);
+    const editDetail = await req('GET', `/api/projects/${encodeURIComponent(importedId)}/edit`);
+    check('剪辑配置随项目还原', editDetail.body?.config?.intro?.topic === '备份里的剪辑配置' && editDetail.body?.config?.intro?.duration === 3, JSON.stringify(editDetail.body?.config?.intro));
     check('文件名已重生成', !!item?.file?.filename && item.file.filename !== originalFilename, `${originalFilename} → ${item?.file?.filename}`);
     const f = await req('GET', `/api/files/${encodeURIComponent(item?.file?.filename ?? '')}`);
     check('内容文件可访问', f.status === 200 && f.buf.length === PNG.length);

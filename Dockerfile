@@ -22,7 +22,20 @@ FROM node:24-slim AS runner
 WORKDIR /app
 ENV NODE_ENV=production \
     PORT=3000 \
-    HOSTNAME=0.0.0.0
+    HOSTNAME=0.0.0.0 \
+    OMNI_EDIT_THREADS=2
+
+# 剪辑导出依赖：ffmpeg/ffprobe + 中文字体（四宫格片头/模型信息文字）
+# 只安装运行必需包并清掉 apt 缓存；镜像体积会增加（见 README 已知限制）。
+# 国内构建可传 --build-arg APT_MIRROR=mirrors.aliyun.com；默认使用官方源（CI）。
+ARG APT_MIRROR=deb.debian.org
+RUN if [ "$APT_MIRROR" != "deb.debian.org" ]; then \
+      sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}/debian-security|g" \
+        /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true; \
+    fi \
+    && apt-get -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends ffmpeg fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/*
 
 # standalone 产物整体拷入 /app（构建脚本已把 .next/static 与 public 拷进 standalone，
 # 故 /app/server.js、/app/.next/static、/app/public 一次到位）

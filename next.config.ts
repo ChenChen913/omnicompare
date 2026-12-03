@@ -12,6 +12,19 @@ const nextConfig: NextConfig = {
   /* 关闭 Next.js 开发态左下角的 “N” 调试圆标：它只属于框架开发指示器，
      会出现在录屏与截图里，且对使用者没有意义。生产构建本来就不显示。 */
   devIndicators: false,
+  /* 不要把运行时用户数据、测试产物和文档打进 standalone。
+     Next 会因动态 fs 调用把项目根目录下的大文件一并追踪；data/ 可能有数 GB 视频，
+     既拖慢构建，也可能在 Windows 上触发 copyfile EBADF，甚至写满磁盘。
+     这些目录在运行时由 OMNI_DATA_DIR / 项目根路径读取，不需要随产物复制。 */
+  outputFileTracingExcludes: {
+    '*': [
+      './data/**/*',
+      './backups/**/*',
+      './scripts/**/*',
+      './docs/**/*',
+      './.git/**/*',
+    ],
+  },
 };
 
 export default nextConfig;

@@ -16,6 +16,7 @@ import { pipeline } from 'stream/promises';
 import { Unzip, UnzipInflate } from 'fflate';
 import { normalizeSettingsFields } from './settings-schema';
 import { normalizeEval } from './eval';
+import { normalizeEditConfig } from './video-edit/normalize';
 import {
   BUNDLE_ASSET_EXTS,
   BUNDLE_ENTRY,
@@ -269,6 +270,8 @@ export function normalizeProject(raw: unknown, id: string, now = new Date().toIS
         : defaultLayoutFor(effectiveCount);
 
   const status = r.status === 'draft' || r.status === 'archived' ? r.status : ('active' as const);
+  const edit =
+    r.edit && typeof r.edit === 'object' ? normalizeEditConfig(r.edit) : undefined;
 
   return {
     ...base,
@@ -278,6 +281,7 @@ export function normalizeProject(raw: unknown, id: string, now = new Date().toIS
     layout,
     slotCount,
     settings: normalizeSettings(r.settings),
+    ...(edit ? { edit } : {}),
     createdAt: typeof r.createdAt === 'string' ? r.createdAt : base.createdAt,
     updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : base.updatedAt,
   };

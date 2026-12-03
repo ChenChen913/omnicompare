@@ -32,6 +32,10 @@
     "test:client-ip": "bun scripts/client-ip-test.mjs",
     "test:recorder": "bun scripts/screen-recorder-test.mjs",
     "test:recording-stage": "bun scripts/recording-stage-test.mjs",
+    "test:video-edit": "bun scripts/video-edit-unit-test.mjs",
+    "test:video-edit-export": "bun scripts/video-edit-export-test.mjs",
+    "test:video-edit-api": "bun scripts/video-edit-api-test.mjs",
+    "test:video-edit-ui": "bun scripts/video-editor-ui-test.mjs",
     "test:docker": "node scripts/docker-runtime-test.mjs",
     "test:ui": "node scripts/ui-smoke-test.mjs"
   },

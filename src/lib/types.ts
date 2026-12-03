@@ -2,6 +2,7 @@
  * 前后端共享的常量、类型与纯工具函数（不含任何 Node API，可安全用于客户端）
  */
 import type { IconMode } from './model-icon-rules';
+import type { EditConfig } from './video-edit/types';
 
 /** 视频数量下限 / 上限 */
 export const SLOT_MIN = 1;
@@ -525,6 +526,8 @@ export interface Project {
   /** 可见窗格数（v1 count 的沿用，1-12）；新 UI 全面接管后评估移除 */
   slotCount: number;
   settings: ProjectSettings;
+  /** 视频剪辑工作台配置（可选扩展；旧项目无此字段 = 未配置） */
+  edit?: EditConfig;
   createdAt: string;
   updatedAt: string;
 }

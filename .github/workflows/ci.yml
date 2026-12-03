@@ -43,6 +43,10 @@ jobs:
       - name: 安装依赖
         run: bun install --frozen-lockfile
 
+      # 剪辑导出测试会真实调用 ffmpeg/ffprobe；显式安装，避免依赖 runner 镜像的预装状态。
+      - name: 安装 FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       # 接口回归（60+ 项断言，当前 67 项；每项对应一个真实存在过的缺陷）：
       # 起 dev server → 就绪探活 → 跑测试。CI 是全新 checkout（无 data/），
       # 测试收尾清空默认项目内容的副作用在这里无数据可丢。
@@ -78,6 +82,17 @@ jobs:
 
       - name: 录制舞台拆分单元测试（裁切/暂停剪辑/录制会话）
         run: bun scripts/recording-stage-test.mjs
+
+      - name: 剪辑纯逻辑单元测试（归一化/时间轴/转场）
+        run: bun scripts/video-edit-unit-test.mjs
+
+      - name: 剪辑 FFmpeg 合成端到端
+        run: bun scripts/video-edit-export-test.mjs
+
+      - name: 剪辑 API 端到端（导出/取消/失效引用）
+        env:
+          OMNI_DATA_DIR: ${{ runner.temp }}/omni-data
+        run: bun scripts/video-edit-api-test.mjs http://localhost:3000
 
       - name: 备份/恢复与数据一致性测试
         env:
@@ -156,7 +171,7 @@ jobs:
 
       # 只构建不推送：验证 Dockerfile 与 standalone 产物在干净环境里可用。
       - name: 构建镜像
-        run: docker build -t omnicompare:ci .
+        run: docker build --network=host -t omnicompare:ci .
 
       # 真起容器、真挂卷、真重启：健康检查、未登录/错密码/正确密码、建项目、
       # 实例备份 zip、restart 后数据仍在、换新卷恢复备份。
