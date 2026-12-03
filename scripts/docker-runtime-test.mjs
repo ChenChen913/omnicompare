@@ -73,7 +73,20 @@ async function http(method, pathname, { cookie, body, headers = {}, raw = false 
   if (execMode) return execHttp(method, pathname, { cookie, body, raw });
   const h = { ...headers };
   if (cookie) h.cookie = cookie;
-  const res = await fetch(`${BASE}${pathname}`, { method, headers: h, body });
+  /* 宿主到容器的 keep-alive 连接可能在剪辑导出（约 7s 无请求）期间被服务端回收，
+     GET 遇到复用死连接时重试一次；POST 不重试，避免重复创建/恢复。 */
+  let res;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      res = await fetch(`${BASE}${pathname}`, { method, headers: h, body });
+      break;
+    } catch (err) {
+      if (method !== 'GET' || attempt >= 2) {
+        throw new Error(`${method} ${pathname} 请求失败：${err.cause?.code ?? err.message}`);
+      }
+      await sleep(300);
+    }
+  }
   const buf = Buffer.from(await res.arrayBuffer());
   let json = null;
   if (!raw) {
@@ -335,6 +348,14 @@ async function main() {
 main()
   .catch((err) => {
     console.error(`\n❌ 运行时测试异常：${err.message}`);
+    if (activeContainer) {
+      const state = docker(
+        ['inspect', '--format', '{{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}', activeContainer],
+        { allowFail: true },
+      );
+      console.error(`容器状态：${(state.stdout ?? '').trim() || '(未知)'}`);
+      console.error(`容器日志尾部：\n${containerLogs(activeContainer)}`);
+    }
     failures.push('运行时测试异常');
   })
   .finally(() => {
