@@ -445,8 +445,7 @@ async function main() {
       JSON.stringify(mobilePanel),
     );
     const mobileModalShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
-    await fsp.writeFile(path.join(OUT_DIR, 'ui-settings-modal-mobile.png'), Buffer.from(mobileModalShot.data, 'base64'));
-    await evalJs(`document.querySelector('[data-settings-close]')?.click()`);
+    await fsp.writeFile(path.join(OUT_DIR, 'ui-settings-modal-mobile.png'), Buffer.from(mobileModalShot.data, 'base64'));    await evalJs(`document.querySelector('[data-settings-close]')?.click()`);
     await sleep(250);
     const overflow = await evalJs('document.documentElement.scrollWidth - window.innerWidth');
     check('无横向溢出', overflow <= 1, `scrollWidth 超出 ${overflow}px`);
@@ -601,6 +600,24 @@ async function main() {
       await clickElement(`[data-single-motion-option="${value}"]`);
       await sleep(320);
     };
+    const setMotionSpeed = async (key, code, virtualKeyCode) => {
+      await evalJs(`document.querySelector('[data-single-motion-speed]')?.focus()`);
+      await cdp.send('Input.dispatchKeyEvent', {
+        type: 'keyDown',
+        key,
+        code,
+        windowsVirtualKeyCode: virtualKeyCode,
+        nativeVirtualKeyCode: virtualKeyCode,
+      });
+      await cdp.send('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key,
+        code,
+        windowsVirtualKeyCode: virtualKeyCode,
+        nativeVirtualKeyCode: virtualKeyCode,
+      });
+      await sleep(220);
+    };
     check('切换动效默认开启为横向滑入', (await evalJs(`document.querySelector('[data-single-stage]')?.dataset.singleMotion`)) === 'slide-x');
     await openMotionMenu();
     check(
@@ -620,6 +637,44 @@ async function main() {
     await openMotionMenu();
     await chooseMotion('slide-x');
     check('切换动效可重新开启横向滑入', (await evalJs(`document.querySelector('[data-single-stage]')?.dataset.singleMotion`)) === 'slide-x');
+    await clickElement('[data-single-motion-speed-toggle]');
+    await sleep(220);
+    check(
+      '动效速度滑块打开',
+      await evalJs(`!!document.querySelector('[data-single-motion-speed-panel]') && !!document.querySelector('[data-single-motion-speed]')`),
+    );
+    check(
+      '动效速度默认 0.75 倍',
+      (await evalJs(`document.querySelector('[data-single-stage]')?.dataset.singleMotionSpeed`)) === '0.75',
+    );
+    await setMotionSpeed('Home', 'Home', 36);
+    check(
+      '动效速度可调到 0.5 倍',
+      (await evalJs(`document.querySelector('[data-single-stage]')?.dataset.singleMotionSpeed`)) === '0.5',
+    );
+    const speedShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    await fsp.writeFile(path.join(OUT_DIR, 'ui-focus-motion-speed.png'), Buffer.from(speedShot.data, 'base64'));
+    await clickElement('[data-single-motion-speed-toggle]');
+    await sleep(180);
+    await clickElement('[aria-label="下一个视频"]');
+    await sleep(60);
+    const slowDuration = await evalJs(`(() => {
+      const el = document.querySelector('[data-single-content-anim]');
+      const animation = el?.getAnimations?.()[0];
+      return animation?.effect?.getTiming().duration ?? null;
+    })()`);
+    check(
+      '0.5 倍速时切换动画约 920ms',
+      typeof slowDuration === 'number' && slowDuration >= 850,
+      String(slowDuration),
+    );
+    await clickElement('[aria-label="上一个视频"]');
+    await sleep(1000);
+    await clickElement('[data-single-motion-speed-toggle]');
+    await sleep(180);
+    await setMotionSpeed('ArrowRight', 'ArrowRight', 39);
+    await clickElement('[data-single-motion-speed-toggle]');
+    await sleep(180);
     await evalJs(`document.querySelector('button[aria-label="播放"]')?.click()`);
     check(
       '手动点击播放可开始',
@@ -748,10 +803,11 @@ async function main() {
       await waitFor(`document.querySelector('[data-single-counter]')?.textContent.trim().startsWith('4 / 4')`),
     );
     await evalJs(`(() => { const v = document.querySelector('[data-focus-single-video][data-active="true"]'); v.currentTime = Math.max(0, v.duration - 0.06); void v.play(); return true; })()`);
-    await sleep(1200);
+    const lastEnded = await waitFor(`document.querySelector('[data-focus-single-video][data-active="true"]')?.ended === true`, 5000);
+    await sleep(150);
     check('最后一个播完不循环回第一个', (await evalJs(`document.querySelector('[data-single-counter]')?.textContent.trim()`)) === '4 / 4');
-    check('最后一个播完停留在结束帧', await evalJs(`document.querySelector('[data-focus-single-video][data-active="true"]')?.ended === true`));
-    check('最后一个结束提示正确', await evalJs(`document.body.innerText.includes('停留在最后一个视频')`));
+    check('最后一个播完停留在结束帧', lastEnded);
+    check('最后一个结束提示正确', await waitFor(`document.body.innerText.includes('停留在最后一个视频')`, 2000));
 
     await evalJs(`document.querySelector('button[aria-label="返回矩阵模式"]')?.click()`);
     check(
@@ -798,6 +854,23 @@ async function main() {
     check(
       '移动端逐个模式可用',
       await waitFor(`!!document.querySelector('[data-focus-single]') && document.querySelectorAll('[data-focus-single-video][data-active="true"]').length === 1`),
+    );
+    const mobileControls = await evalJs(`(() => {
+      const bar = document.querySelector('[data-single-controls]');
+      const speed = document.querySelector('[data-single-motion-speed-toggle]');
+      const br = bar?.getBoundingClientRect();
+      const sr = speed?.getBoundingClientRect();
+      return {
+        bar: br ? { left: br.left, right: br.right, width: br.width, clientWidth: bar.clientWidth, scrollWidth: bar.scrollWidth } : null,
+        speed: sr ? { left: sr.left, right: sr.right, width: sr.width } : null,
+        vw: window.innerWidth,
+      };
+    })()`);
+    console.log('移动端控制条：', mobileControls);
+    check(
+      '移动端动效速度按钮完整可见',
+      !!mobileControls.speed && mobileControls.speed.left >= -0.5 && mobileControls.speed.right <= mobileControls.vw + 0.5,
+      JSON.stringify(mobileControls),
     );
     check(
       '移动端逐个模式无横向溢出',

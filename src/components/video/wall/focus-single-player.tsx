@@ -19,6 +19,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Gauge,
   Pause,
   Play,
   RotateCcw,
@@ -32,6 +33,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import { fileUrl } from '@/lib/content-url';
 import { AspectRatio, LetterboxFill, Slot, aspectCss } from '@/lib/types';
@@ -40,6 +42,12 @@ type MotionMode = 'slide-x' | 'slide-y' | 'zoom' | 'fade' | 'off';
 type MotionItem = { value: MotionMode; label: string; hint: string };
 
 const MOTION_STORAGE_KEY = 'omnicompare.focus.motion';
+const MOTION_SPEED_KEY = 'omnicompare.focus.motion-speed';
+const MOTION_SPEED_MIN = 0.5;
+const MOTION_SPEED_MAX = 2;
+const MOTION_SPEED_STEP = 0.25;
+/** 默认比旧版更慢一点，用户仍可在底部滑块里继续调慢或调快。 */
+const MOTION_SPEED_DEFAULT = 0.75;
 const MOTION_ITEMS: MotionItem[] = [
   { value: 'slide-x', label: '横向滑入', hint: '从右侧推入' },
   { value: 'slide-y', label: '纵向滑入', hint: '从下方推入' },
@@ -66,6 +74,24 @@ function savedMotion(): MotionMode {
     /* 隐私模式禁用 localStorage 时使用默认值 */
   }
   return 'slide-x';
+}
+
+function formatMotionSpeed(speed: number): string {
+  const text = speed.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+  return `${text}×`;
+}
+
+function savedMotionSpeed(): number {
+  if (typeof window === 'undefined') return MOTION_SPEED_DEFAULT;
+  try {
+    const raw = Number(window.localStorage.getItem(MOTION_SPEED_KEY));
+    if (Number.isFinite(raw) && raw >= MOTION_SPEED_MIN && raw <= MOTION_SPEED_MAX) {
+      return raw;
+    }
+  } catch {
+    /* 隐私模式禁用 localStorage 时使用默认值 */
+  }
+  return MOTION_SPEED_DEFAULT;
 }
 
 type VideoSlot = Slot & { video: NonNullable<Slot['video']> };
@@ -207,6 +233,10 @@ export function FocusSinglePlayer({
   const slideDirectionRef = useRef(1);
   const previousMotionKeyRef = useRef<string | null>(null);
 
+  /** 动效速度：0.5× 最慢、2× 最快；默认 0.75×。 */
+  const [motionSpeed, setMotionSpeed] = useState<number>(savedMotionSpeed);
+  const motionSpeedRef = useRef<number>(motionSpeed);
+
   useEffect(() => {
     motionRef.current = motion;
     try {
@@ -215,6 +245,15 @@ export function FocusSinglePlayer({
       /* 忽略存储失败 */
     }
   }, [motion]);
+
+  useEffect(() => {
+    motionSpeedRef.current = motionSpeed;
+    try {
+      window.localStorage.setItem(MOTION_SPEED_KEY, String(motionSpeed));
+    } catch {
+      /* 忽略存储失败 */
+    }
+  }, [motionSpeed]);
 
   /** 切换后让新画面执行一次进场动画；动画只作用于内层，不影响固定画框定位。 */
   useEffect(() => {
@@ -257,8 +296,9 @@ export function FocusSinglePlayer({
         duration = 460;
         break;
     }
+    const speed = motionSpeedRef.current;
     const animation = el.animate(keyframes, {
-      duration,
+      duration: Math.round(duration / speed),
       easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
     });
     return () => animation.cancel();
@@ -541,6 +581,7 @@ export function FocusSinglePlayer({
             data-single-stage
             data-single-fill={letterboxFill}
             data-single-motion={motion}
+            data-single-motion-speed={motionSpeed}
             className="relative w-full overflow-hidden bg-black"
             style={{ aspectRatio: frameCss }}
           >
@@ -748,7 +789,7 @@ export function FocusSinglePlayer({
             {active && (
               <div
                 data-single-controls
-                className="pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full border border-white/15 bg-black/70 p-1.5 text-white shadow-xl backdrop-blur-md no-scrollbar"
+                className="pointer-events-auto flex max-w-[calc(100vw-1rem)] shrink-0 items-center gap-0.5 overflow-x-auto rounded-full border border-white/15 bg-black/70 p-1.5 text-white shadow-xl backdrop-blur-md no-scrollbar"
               >
                 <ControlButton label="上一个视频" onClick={prev} disabled={isFirst}>
                   <ChevronLeft className="h-4 w-4" aria-hidden />
@@ -850,6 +891,49 @@ export function FocusSinglePlayer({
                     ))}
                   </DropdownMenuContent>
                 </DropdownMenu>
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      data-single-motion-speed-toggle
+                      aria-label={`动效速度：当前${formatMotionSpeed(motionSpeed)}`}
+                      title={`动效速度：当前${formatMotionSpeed(motionSpeed)}`}
+                      className="flex h-9 shrink-0 items-center gap-0.5 rounded-full px-1 text-[10px] font-semibold tabular-nums text-white/75 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+                    >
+                      <Gauge className="h-3.5 w-3.5" aria-hidden />
+                      <span className="tabular-nums max-[380px]:hidden">{formatMotionSpeed(motionSpeed)}</span>
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    data-single-motion-speed-panel
+                    side="top"
+                    align="center"
+                    sideOffset={10}
+                    collisionPadding={12}
+                    className="w-56 rounded-xl border-border bg-popover p-3 text-popover-foreground shadow-xl"
+                  >
+                    <div className="flex items-center justify-between text-[11px] font-semibold">
+                      <span>动效速度</span>
+                      <span className="tabular-nums text-primary">{formatMotionSpeed(motionSpeed)}</span>
+                    </div>
+                    <p className="mt-0.5 text-[10px] text-muted-foreground">滑块越靠右，切换越快</p>
+                    <input
+                      type="range"
+                      min={MOTION_SPEED_MIN}
+                      max={MOTION_SPEED_MAX}
+                      step={MOTION_SPEED_STEP}
+                      value={motionSpeed}
+                      onChange={(event) => setMotionSpeed(Number(event.target.value))}
+                      data-single-motion-speed
+                      aria-label="动效速度"
+                      className="mt-3 h-1.5 w-full cursor-pointer accent-primary"
+                    />
+                    <div className="mt-1 flex items-center justify-between text-[10px] text-muted-foreground">
+                      <span>慢 0.5×</span>
+                      <span>2× 快</span>
+                    </div>
+                  </PopoverContent>
+                </Popover>
               </div>
             )}
           </div>
