@@ -4,6 +4,7 @@
  * - 非法 id（格式）→ 400；id 不存在 → 404（默认项目除外，由存储层幂等迁移兜底）
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAuth } from './auth';
 import { isValidId, projectExists } from './project-store';
 import { DEFAULT_PROJECT_ID } from './types';
 
@@ -11,7 +12,10 @@ const noStore = { 'Cache-Control': 'no-store' } as const;
 
 export type ResolvedProject = { id: string; error?: never } | { id?: never; error: NextResponse };
 
+/** v1 项目解析：先过鉴权（所有 /api/videos* 路由都经过这里） */
 export async function resolveProjectParam(req: NextRequest): Promise<ResolvedProject> {
+  const denied = await requireAuth(req);
+  if (denied) return { error: denied };
   const raw = req.nextUrl.searchParams.get('project');
   const id = raw === null || raw === '' ? DEFAULT_PROJECT_ID : raw;
   if (!isValidId(id)) {

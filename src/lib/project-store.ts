@@ -15,6 +15,7 @@ import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { Unzip, UnzipInflate } from 'fflate';
 import { normalizeSettingsFields } from './settings-schema';
+import { normalizeEval } from './eval';
 import {
   BUNDLE_ASSET_EXTS,
   BUNDLE_ENTRY,
@@ -43,10 +44,14 @@ import {
 } from './types';
 import type { IconMode } from './model-icon-rules';
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+const DATA_DIR = process.env.OMNI_DATA_DIR
+  ? path.resolve(process.env.OMNI_DATA_DIR)
+  : path.join(process.cwd(), 'data');
 const PROJECTS_DIR = path.join(DATA_DIR, 'projects');
 /** v1 遗留目录（迁移后仅剩 .bak，保留用于兜底解析） */
 export const LEGACY_UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+
+export { DATA_DIR, PROJECTS_DIR };
 
 export function projectDir(id: string): string {
   return path.join(PROJECTS_DIR, id);
@@ -54,7 +59,7 @@ export function projectDir(id: string): string {
 export function projectFilesDir(id: string): string {
   return path.join(PROJECTS_DIR, id, 'files');
 }
-function projectManifestPath(id: string): string {
+export function projectManifestPath(id: string): string {
   return path.join(PROJECTS_DIR, id, 'manifest.json');
 }
 
@@ -162,12 +167,12 @@ function normalizeItem(raw: unknown, order: number): ContentItem | null {
     icon && iconMode === 'auto' && typeof r.iconPreset === 'string' && /^[a-z0-9-]{1,32}$/.test(r.iconPreset)
       ? r.iconPreset
       : undefined;
+  const evalInfo = normalizeEval(r.eval);
   const base = {
     id: typeof r.id === 'string' && r.id.length > 0 ? r.id : randomUUID(),
     kind,
     title: typeof r.title === 'string' ? r.title.slice(0, 100) : '',
-    order,
-    // Step 7：归一化保留单卡比例覆盖（null/缺省 = 跟随全局；非法值回落 null）
+    order,    // Step 7：归一化保留单卡比例覆盖（null/缺省 = 跟随全局；非法值回落 null）
     aspectRatio:
       r.aspectRatio === null || r.aspectRatio === undefined
         ? null
@@ -178,6 +183,8 @@ function normalizeItem(raw: unknown, order: number): ContentItem | null {
     ...(icon ? { icon } : {}),
     ...(iconMode ? { iconMode } : {}),
     ...(iconPreset ? { iconPreset } : {}),
+    // 人工评测信息：全可选，非法/空对象一律省略键（旧数据无此字段 → 不写入）
+    ...(evalInfo ? { eval: evalInfo } : {}),
     createdAt: typeof r.createdAt === 'string' ? r.createdAt : now,
     updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : now,
   };
@@ -202,13 +209,80 @@ function normalizeSettings(raw: unknown): ProjectSettings {
   };
 }
 
-/**
- * 读取项目清单并归一化。
+/** 清单存在但无法解析：保护现场，绝不静默当空项目覆盖 */
+export class ManifestCorruptError extends Error {
+  readonly file: string;
+  constructor(file: string, cause?: unknown) {
+    super(`项目清单损坏，已停止读写以保护数据：${file}`);
+    this.name = 'ManifestCorruptError';
+    this.file = file;
+    this.cause = cause;
+  }
+}
+
+/** 读取项目清单并归一化。
  * items 按 order 升序输出且重排为紧凑 0..n-1（容忍磁盘上的历史空洞）；
  * slotCount 兜底为 max(items.length, 1)，layout 兜底为按 slotCount 的近方形矩阵。
  *
  * 默认项目读取前先跑一次幂等迁移（见下方注释），这是迁移不被绕过的兜底保险。
+ *
+ * 错误策略（2026-12 修正）：只有「清单不存在」（ENOENT）才回落空白项目；
+ * 清单存在但解析失败时抛 ManifestCorruptError，绝不静默返回空项目 ——
+ * 否则一次磁盘写坏/手工改错，下一次写路径就会用空清单覆盖掉用户全部内容。
  */
+/**
+ * 清单对象 → 归一化 Project（纯函数，无 IO）：读取路径与导入路径共用同一套判据，
+ * 保证「导入的项目」和「本地项目」在内存中形状完全一致。
+ */
+export function normalizeProject(raw: unknown, id: string, now = new Date().toISOString()): Project {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const base: Project = {
+    id,
+    name: id === DEFAULT_PROJECT_ID ? '默认项目' : '新建项目',
+    status: 'active',
+    items: [],
+    layout: 'auto',
+    slotCount: 1,
+    settings: defaultSettings(),
+    createdAt: now,
+    updatedAt: now,
+  };
+  const itemsRaw = Array.isArray(r.items) ? r.items : [];
+  const items = itemsRaw
+    .map((it, i) => normalizeItem(it, i))
+    .filter((it): it is ContentItem => it !== null)
+    .map((it, i) => ({ ...it, order: i }));
+
+  // 窗格数恒不小于条目数：v1 视图按 slotCount 输出槽位，一旦小于条目数，
+  // 尾部条目在 v1 视图里不可见，会被 v1 写路径当成"已删除内容"清理掉（静默丢数据）。
+  const slotCount = Math.max(
+    clampInt(r.slotCount, SLOT_MIN, SLOT_MAX, Math.max(items.length, 1)),
+    Math.min(items.length, SLOT_MAX),
+  );
+  const effectiveCount = Math.max(slotCount, items.length);
+  const layoutRaw = r.layout;
+  const layout: Layout | 'auto' =
+    layoutRaw === 'auto'
+      ? 'auto'
+      : isValidLayout(layoutRaw, effectiveCount)
+        ? { rows: (layoutRaw as Layout).rows, cols: (layoutRaw as Layout).cols }
+        : defaultLayoutFor(effectiveCount);
+
+  const status = r.status === 'draft' || r.status === 'archived' ? r.status : ('active' as const);
+
+  return {
+    ...base,
+    name: typeof r.name === 'string' && r.name.trim() ? r.name.trim().slice(0, 100) : base.name,
+    status,
+    items,
+    layout,
+    slotCount,
+    settings: normalizeSettings(r.settings),
+    createdAt: typeof r.createdAt === 'string' ? r.createdAt : base.createdAt,
+    updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : base.updatedAt,
+  };
+}
+
 export async function readProject(id: string): Promise<Project> {
   // 默认项目：先确保 v1→v2 迁移已完成。
   // 背景（历史事故）：清单缺失时本函数会返回一份"空白默认项目"，任何 v2 写路径
@@ -218,80 +292,116 @@ export async function readProject(id: string): Promise<Project> {
   if (id === DEFAULT_PROJECT_ID) await ensureDefaultProject();
 
   const now = new Date().toISOString();
-  const base: Project = {
-    id,
-    name: id === DEFAULT_PROJECT_ID ? '默认项目' : '新建项目',
-    status: 'active',
-    items: [],
-    layout: 'auto',
-    // 清单缺失/损坏的兑底：空项目从 1 个空框开始（与新建项目一致，上传几个内容就扩到几格）
-    slotCount: 1,
-    settings: defaultSettings(),
-    createdAt: now,
-    updatedAt: now,
-  };
   try {
     const raw = JSON.parse(await fsp.readFile(projectManifestPath(id), 'utf-8')) as Record<
       string,
       unknown
     >;
-    const itemsRaw = Array.isArray(raw.items) ? raw.items : [];
-    const items = itemsRaw
-      .map((it, i) => normalizeItem(it, i))
-      .filter((it): it is ContentItem => it !== null)
-      .map((it, i) => ({ ...it, order: i }));
-
-    // 窗格数恒不小于条目数：v1 视图按 slotCount 输出槽位，一旦小于条目数，
-    // 尾部条目在 v1 视图里不可见，会被 v1 写路径当成"已删除内容"清理掉（静默丢数据）。
-    const slotCount = Math.max(
-      clampInt(raw.slotCount, SLOT_MIN, SLOT_MAX, Math.max(items.length, 1)),
-      Math.min(items.length, SLOT_MAX),
-    );
-    const effectiveCount = Math.max(slotCount, items.length);
-    const layoutRaw = raw.layout;
-    const layout: Layout | 'auto' =
-      layoutRaw === 'auto'
-        ? 'auto'
-        : isValidLayout(layoutRaw, effectiveCount)
-          ? { rows: (layoutRaw as Layout).rows, cols: (layoutRaw as Layout).cols }
-          : defaultLayoutFor(effectiveCount);
-
-    const status =
-      raw.status === 'draft' || raw.status === 'archived' ? raw.status : ('active' as const);
-
-    return {
-      ...base,
-      name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 100) : base.name,
-      status,
-      items,
-      layout,
-      slotCount,
-      settings: normalizeSettings(raw.settings),
-      createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : base.createdAt,
-      updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : base.updatedAt,
-    };
-  } catch {
-    return base;
+    return normalizeProject(raw, id, now);
+  } catch (err) {
+    // 不存在的清单 = 合法空项目（新建项目、迁移前状态）；
+    // 读得到但解析失败 = 数据损坏，必须显式失败（见 ManifestCorruptError 注释）
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return normalizeProject({}, id, now);
+    }
+    throw new ManifestCorruptError(projectManifestPath(id), err);
   }
 }
 
-/** 原子写入项目清单（先写临时文件再 rename；临时名含随机后缀，防跨实例同名踩踏） */
+/**
+ * 原子写入项目清单（先写临时文件 → fsync → rename；临时名含 pid + 随机后缀）。
+ * fsync 保证「rename 成功但数据还在页缓存」的断电场景不会留下空清单；
+ * 目录 fsync 在 Windows 上不可用（EPERM/EISDIR），失败即忽略。
+ */
 export async function writeProject(project: Project): Promise<void> {
   await fsp.mkdir(projectFilesDir(project.id), { recursive: true });
   const target = projectManifestPath(project.id);
   const tmp = `${target}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-  await fsp.writeFile(tmp, JSON.stringify(project, null, 2), 'utf-8');
-  await fsp.rename(tmp, target);
+  const payload = JSON.stringify(project, null, 2);
+  try {
+    const handle = await fsp.open(tmp, 'w');
+    try {
+      await handle.writeFile(payload, 'utf-8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await fsp.rename(tmp, target);
+  } catch (err) {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    throw err;
+  }
+  try {
+    const dir = await fsp.open(PROJECTS_DIR, 'r');
+    try {
+      await dir.sync();
+    } finally {
+      await dir.close();
+    }
+  } catch {
+    /* Windows 不支持对目录 fsync；Linux/macOS 上尽力而为 */
+  }
 }
 
-/** 列出全部项目 id（目录即项目） */
-export async function listProjectIds(): Promise<string[]> {
+/* ============================== 陈旧临时文件清理 ============================== */
+
+const CLEANUP_KEY = '__omnicompareLastCleanupAt';
+const globalCleanup = globalThis as typeof globalThis & { [CLEANUP_KEY]?: number };
+
+/**
+ * 清理异常退出留下的垃圾（每进程最多每 6 小时一次）：
+ * - 项目目录内超过 1 小时的 `*.tmp`（writeProject 中途被 kill）
+ * - 超过 24 小时的 `.import-*` / `.backup-*` 暂存目录（导入/备份中途被 kill）
+ * 只删本项目自己命名的中间产物，绝不触碰用户文件。
+ */
+export async function cleanupStaleFiles(force = false): Promise<void> {
+  const now = Date.now();
+  if (!force && now - (globalCleanup[CLEANUP_KEY] ?? 0) < 6 * 60 * 60 * 1000) return;
+  globalCleanup[CLEANUP_KEY] = now;
   try {
     const entries = await fsp.readdir(PROJECTS_DIR, { withFileTypes: true });
-    return entries
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const dir = path.join(PROJECTS_DIR, entry.name);
+      if (entry.name.startsWith('.import-') || entry.name.startsWith('.backup-')) {
+        const st = await fsp.stat(dir).catch(() => null);
+        if (st && now - st.mtimeMs > 24 * 60 * 60 * 1000) {
+          await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+        }
+        continue;
+      }
+      if (!isValidId(entry.name)) continue;
+      const files = await fsp.readdir(dir).catch(() => [] as string[]);
+      for (const name of files) {
+        if (!name.endsWith('.tmp')) continue;
+        const p = path.join(dir, name);
+        const st = await fsp.stat(p).catch(() => null);
+        if (st && now - st.mtimeMs > 60 * 60 * 1000) {
+          await fsp.rm(p, { force: true }).catch(() => {});
+        }
+      }
+    }
+  } catch {
+    /* 数据目录尚未创建：无需清理 */
+  }
+}
+
+/** 列出全部项目 id（目录即项目；内部暂存目录以 . 开头，不在列表中） */
+export async function listProjectIds(): Promise<string[]> {
+  void cleanupStaleFiles();
+  try {
+    const entries = await fsp.readdir(PROJECTS_DIR, { withFileTypes: true });
+    const candidates = entries
       .filter((e) => e.isDirectory() && isValidId(e.name))
-      .map((e) => e.name)
-      .sort();
+      .map((e) => e.name);
+    const visible: string[] = [];
+    for (const id of candidates) {
+      // 默认项目允许「清单尚未生成」（首次访问时 ensureDefaultProject 会建），
+      // 其余目录必须有 manifest.json 才算项目：writeProject 在 mkdir 后、
+      // rename 前崩溃会留下空目录，不隐藏就会变成幽灵项目。
+      if (id === DEFAULT_PROJECT_ID || (await projectExists(id))) visible.push(id);
+    }
+    return visible.sort();
   } catch {
     return [];
   }
@@ -350,6 +460,8 @@ export function toSlots(project: Project): Slot[] {
       ...(icon ? { icon } : {}),
       ...(item.iconMode ? { iconMode: item.iconMode } : {}),
       ...(item.iconPreset ? { iconPreset: item.iconPreset } : {}),
+      // 评测信息随视图透传：undefined = 未评测（写路径保留），对象 = 完整回写
+      ...(item.eval ? { eval: item.eval } : {}),
     };
     if (item.kind === 'html') {
       return {
@@ -485,7 +597,7 @@ const WINDOWS_RESERVED_SEGMENT = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
  * - 反斜杠统一为正斜杠；拒绝绝对路径、盘符、空字节、.. 段、Windows 保留设备名
  * - 去掉空段与 ./ 段，返回包内相对路径
  */
-function sanitizeZipEntryPath(rawPath: string): string {
+export function sanitizeZipEntryPath(rawPath: string): string {
   const reject = (): never => {
     throw new Error(`zip 包内含不安全的路径：${rawPath}`);
   };

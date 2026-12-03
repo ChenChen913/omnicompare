@@ -59,6 +59,8 @@ import {
   ShrinkConfirmDialog,
   WatermarkTextDialog,
 } from './wall/dialogs';
+import { EvalDialog } from './wall/eval-dialog';
+import { EvalSummaryDialog } from './wall/eval-summary-dialog';
 import {
   PREF_MODE,
   PREF_PROJECT,
@@ -68,6 +70,38 @@ import {
   defaultSlots,
   sortableIdOf,
 } from './wall/shared';
+
+/**
+ * 带进度的上传：fetch 不暴露上传进度，改用 XHR。
+ * 进度封顶 99%，100% 只由「服务端已回包」表达，避免解析/落盘阶段看起来卡在 100%。
+ */
+function uploadWithProgress(
+  url: string,
+  body: FormData,
+  onProgress: (pct: number) => void,
+): Promise<{ ok: boolean; status: number; json: unknown }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) {
+        onProgress(Math.min(99, Math.round((e.loaded / e.total) * 100)));
+      }
+    };
+    xhr.onload = () => {
+      let json: unknown = null;
+      try {
+        json = JSON.parse(xhr.responseText);
+      } catch {
+        /* 非 JSON 响应（网关错误页）按失败处理 */
+      }
+      resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, json });
+    };
+    xhr.onerror = () => reject(new Error('network'));
+    xhr.onabort = () => reject(new Error('aborted'));
+    xhr.send(body);
+  });
+}
 
 export function VideoWall() {
   /* ---------- 清单状态（内容位与矩阵） ---------- */
@@ -84,7 +118,7 @@ export function VideoWall() {
   const [loading, setLoading] = useState(true);
   /** 项目切换过渡态：保留旧内容渐隐、新数据到达后渐显，避免骨架屏高度突变引起跳动 */
   const [switching, setSwitching] = useState(false);
-  const [uploading, setUploading] = useState<Record<number, boolean>>({});
+  const [uploading, setUploading] = useState<Record<number, number>>({});
   const [importing, setImporting] = useState(false);
   /** 缩减数量确认框的目标值 */
   const [pendingCount, setPendingCount] = useState<number | null>(null);
@@ -141,6 +175,13 @@ export function VideoWall() {
   const [wmDialogOpen, setWmDialogOpen] = useState(false);
   const [wmDraft, setWmDraft] = useState('');
   const [wmDialogEnable, setWmDialogEnable] = useState(false);
+  /** 评测弹窗：正在编辑的槽位（null = 关闭） */
+  const [evalTarget, setEvalTarget] = useState<number | null>(null);
+  /** 评测汇总弹窗与排序中状态 */
+  const [evalSummaryOpen, setEvalSummaryOpen] = useState(false);
+  const [evalSorting, setEvalSorting] = useState(false);
+  /** 备份导入中（项目库按钮显示进度态） */
+  const [importingBackup, setImportingBackup] = useState(false);
   /** 背景音乐上传中 */
   const [bgmUploading, setBgmUploading] = useState(false);
   /** 自定义比例输入草稿（受控输入需要允许中间态，提交时再校验） */
@@ -151,6 +192,8 @@ export function VideoWall() {
   /* ---------- DOM 引用 ---------- */
   const videoRefs = useRef<(HTMLVideoElement | null)[]>([]);
   const importInputRef = useRef<HTMLInputElement>(null);
+  /** 备份 ZIP 导入选择框 */
+  const backupInputRef = useRef<HTMLInputElement>(null);
   /** 背景音乐：<audio> 元素（loop 恒开，音量/倍速由 effect 同步）与上传 input */
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const bgmInputRef = useRef<HTMLInputElement>(null);
@@ -561,13 +604,15 @@ export function VideoWall() {
     async (index: number, file: File): Promise<string | null> => {
       const invalid = validateClientFile(file);
       if (invalid) return `「${file.name}」${invalid}`;
-      setUploading((prev) => ({ ...prev, [index]: true }));
+      setUploading((prev) => ({ ...prev, [index]: 1 }));
       try {
         const fd = new FormData();
         fd.append('file', file);
         fd.append('slot', String(index));
-        const res = await fetch(withPid('/api/videos/upload'), { method: 'POST', body: fd });
-        const data = (await res.json().catch(() => null)) as (Manifest & { error?: string }) | null;
+        const res = await uploadWithProgress(withPid('/api/videos/upload'), fd, (pct) =>
+          setUploading((prev) => ({ ...prev, [index]: Math.max(prev[index] ?? 1, pct) })),
+        );
+        const data = res.json as (Manifest & { error?: string }) | null;
         if (!res.ok || !data?.slots) {
           return data?.error || `「${file.name}」上传失败，请重试`;
         }
@@ -579,7 +624,7 @@ export function VideoWall() {
       } catch {
         return `「${file.name}」上传失败，请检查网络后重试`;
       } finally {
-        setUploading((prev) => ({ ...prev, [index]: false }));
+        setUploading((prev) => ({ ...prev, [index]: 0 }));
       }
     },
     [withPid],
@@ -706,6 +751,24 @@ export function VideoWall() {
     [slots, layoutMode, uploadToSlot, requestLayout],
   );
 
+  /* ---------- 剪贴板粘贴图片（Ctrl/Cmd+V） ---------- */
+  useEffect(() => {
+    if (mode === 'focus' || view !== 'workspace') return;
+    function onPaste(e: ClipboardEvent) {
+      // 在输入框/文本域里粘贴时不接管：用户可能只是想插入内容，不该被上传打断
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('input, textarea, [contenteditable="true"], [role="textbox"]')) return;
+      // 只在剪贴板里确实带图片文件时接管；纯文本粘贴（改标题、写 Prompt）不受影响
+      const files = Array.from(e.clipboardData?.files ?? []);
+      const images = files.filter((f) => f.type.startsWith('image/'));
+      if (images.length === 0) return;
+      e.preventDefault();
+      void distributeFiles(images);
+    }
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [distributeFiles, mode, view]);
+
   /* ---------- 标题（防抖保存） ---------- */
   const handleTitleChange = useCallback(
     (index: number, title: string) => {
@@ -788,7 +851,7 @@ export function VideoWall() {
         toast.error('图标不能超过 5MB', { id: 'icon' });
         return;
       }
-      setUploading((prev) => ({ ...prev, [index]: true }));
+      setUploading((prev) => ({ ...prev, [index]: 1 }));
       try {
         const fd = new FormData();
         fd.append('file', file);
@@ -803,7 +866,7 @@ export function VideoWall() {
       } catch (e) {
         toast.error(e instanceof Error ? e.message : '图标上传失败，请重试', { id: 'icon' });
       } finally {
-        setUploading((prev) => ({ ...prev, [index]: false }));
+        setUploading((prev) => ({ ...prev, [index]: 0 }));
       }
     },
     [withPid],
@@ -855,8 +918,95 @@ export function VideoWall() {
     [withPid],
   );
 
-  const handleClearAll = useCallback(async () => {
-    try {
+  /* ---------- 人工评测 ---------- */
+  /** 保存评测信息：字段级合并（null = 清除该字段），响应清单回填 */
+  const handleSaveEval = useCallback(
+    async (index: number, patch: Record<string, unknown>) => {
+      const res = await fetch(withPid('/api/videos'), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slot: index, eval: patch }),
+      });
+      const data = (await res.json().catch(() => null)) as (Manifest & { error?: string }) | null;
+      if (!res.ok || !data?.slots) throw new Error(data?.error || '评测保存失败');
+      setSlots(data.slots);
+      toast.success(`位置 ${index + 1} 的评测已保存`, { id: 'eval' });
+    },
+    [withPid],
+  );
+
+  /** 按评分重排：order 为「新位置 → 旧位置」的映射，复用拖拽排序同款接口 */
+  const handleSortByRating = useCallback(
+    async (order: number[]) => {
+      if (order.length < 2 || evalSorting) return;
+      setEvalSorting(true);
+      try {
+        const res = await fetch(withPid('/api/videos/reorder'), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ order }),
+        });
+        const data = (await res.json().catch(() => null)) as (Manifest & { error?: string }) | null;
+        if (!res.ok || !data?.slots) throw new Error(data?.error || '排序失败');
+        setSlots(data.slots);
+        toast.success('已按评分重排内容位置', { id: 'eval-sort' });
+        setEvalSummaryOpen(false);
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : '排序失败，请重试', { id: 'eval-sort' });
+      } finally {
+        setEvalSorting(false);
+      }
+    },
+    [withPid, evalSorting],
+  );
+
+  /* ---------- 备份导入 / 导出 ---------- */
+  /** 导入备份 ZIP：新增项目（服务端保证不覆盖已有项目），成功后刷新项目列表 */
+  const handleImportBackup = useCallback(
+    async (file: File) => {
+      if (!/\.zip$/i.test(file.name)) {
+        toast.error('请选择 OmniCompare 备份 ZIP 文件', { id: 'backup' });
+        return;
+      }
+      setImportingBackup(true);
+      try {
+        const res = await fetch('/api/projects/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/zip' },
+          body: file,
+        });
+        const data = (await res.json().catch(() => null)) as
+          | { projects?: { name: string; itemCount: number }[]; error?: string }
+          | null;
+        if (!res.ok || !data?.projects) {
+          toast.error(data?.error || '导入失败，备份包可能已损坏', { id: 'backup', duration: 6000 });
+          return;
+        }
+        const total = data.projects.reduce((n, p) => n + p.itemCount, 0);
+        toast.success(
+          `已导入 ${data.projects.length} 个项目（${total} 条内容）${data.projects[0] ? `：${data.projects[0].name}` : ''}`,
+          { id: 'backup', duration: 5000 },
+        );
+        await projectApi.refreshProjects();
+      } catch {
+        toast.error('导入失败，请检查网络后重试', { id: 'backup' });
+      } finally {
+        setImportingBackup(false);
+      }
+    },
+    [projectApi],
+  );
+
+  /** 导出当前项目 / 整实例备份：直接走浏览器下载，避免把大 ZIP 读进内存 */
+  const handleExportProject = useCallback(() => {
+    window.location.href = `/api/projects/${encodeURIComponent(projectApi.projectId)}/export`;
+  }, [projectApi.projectId]);
+
+  const handleBackupAll = useCallback(() => {
+    window.location.href = '/api/backup';
+  }, []);
+
+  const handleClearAll = useCallback(async () => {    try {
       const res = await fetch(withPid('/api/videos?all=1'), { method: 'DELETE' });
       const data = (await res.json().catch(() => null)) as (Manifest & { error?: string }) | null;
       if (!res.ok || !data?.slots) {
@@ -1592,6 +1742,7 @@ export function VideoWall() {
       htmlReload,
       onHtmlReady: handleHtmlReady,
       onAspectOverride: handleSlotAspect,
+      onOpenEval: (index: number) => setEvalTarget(index),
       onFiles: handleCardFiles,
       onTitleChange: handleTitleChange,
       onIconFiles: handleIconFiles,
@@ -1815,6 +1966,9 @@ export function VideoWall() {
             onUpdateProject={projectApi.updateProject}
             onDeleteProject={projectApi.deleteProject}
             onImportClick={() => importInputRef.current?.click()}
+            onExportProject={handleExportProject}
+            evalCount={slots.filter((s) => s.eval && (s.video || s.html || s.image)).length}
+            onOpenEvalSummary={() => setEvalSummaryOpen(true)}
             onSetView={setView}
             onFocusSlot={focusSlot}
           />
@@ -1831,7 +1985,14 @@ export function VideoWall() {
           )}
         >
           {view === 'library' ? (
-            <ProjectLibrary projects={projects} projectId={projectId} onOpen={openFromLibrary} />
+            <ProjectLibrary
+              projects={projects}
+              projectId={projectId}
+              onOpen={openFromLibrary}
+              onImportBackupClick={() => backupInputRef.current?.click()}
+              onBackupAll={handleBackupAll}
+              importingBackup={importingBackup}
+            />
           ) : loading ? (
             <div className="grid gap-3 sm:gap-5" style={gridStyle}>
               {slots.map((s) => (
@@ -1905,6 +2066,7 @@ export function VideoWall() {
                           }
                         : {}),
                       uploading: !!uploading[slot.index],
+                      uploadPercent: uploading[slot.index] || undefined,
                       highlighted: !recording && highlight === slot.index,
                     };
                     return isFilled ? (
@@ -2023,6 +2185,19 @@ export function VideoWall() {
         }}
       />
 
+      {/* 备份 ZIP 选择框（项目库「导入备份」触发） */}
+      <input
+        ref={backupInputRef}
+        type="file"
+        accept=".zip,application/zip"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void handleImportBackup(file);
+          e.target.value = '';
+        }}
+      />
+
       {/* 背景音乐的隐藏文件选择框 */}
       <input
         ref={bgmInputRef}
@@ -2043,6 +2218,24 @@ export function VideoWall() {
         preload="auto"
         src={settings.bgm ? `/api/files/${settings.bgm.filename}` : undefined}
         className="hidden"
+      />
+
+      {/* 项目评测汇总：按模型平均分 / 最佳结果 / CSV 导出 / 按评分排序 */}
+      <EvalSummaryDialog
+        open={evalSummaryOpen}
+        slots={slots}
+        sorting={evalSorting}
+        onClose={() => setEvalSummaryOpen(false)}
+        onSortByRating={(order) => void handleSortByRating(order)}
+      />
+
+      {/* 人工评测：Prompt / 模型 / 评分 / 优缺点；只写评测字段，不动内容与布局 */}
+      <EvalDialog
+        open={evalTarget !== null}
+        slot={evalTarget !== null ? (slots.find((s) => s.index === evalTarget) ?? null) : null}
+        index={evalTarget ?? 0}
+        onClose={() => setEvalTarget(null)}
+        onSave={handleSaveEval}
       />
 
       {/* 水印文字编辑：确认才提交（取消/Esc 丢弃草稿）；顶栏按钮首次启用时保存会连带开启水印 */}

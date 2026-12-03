@@ -60,6 +60,8 @@ server.log
 # 本地环境变量
 .env
 .env.*
+# 示例配置需要入库（不含真实密钥）
+!.env.example
 # 会话/沙箱产物
 /tool-results/
 /agent-ctx/

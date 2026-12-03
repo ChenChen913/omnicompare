@@ -2,7 +2,7 @@
   "name": "omnicompare",
   "version": "0.3.0",
   "private": true,
-  "description": "OmniCompare（灵动对比）：把多个 AI 模型产出的视频、图片与 HTML 页面放进同一矩阵并行对比的对比工作台。",
+  "description": "OmniCompare（灵动对比）：把多个 AI 模型产出的视频、图片与 HTML 页面放进同一矩阵并行对比，并记录 Prompt、模型与人工评分的工作台。",
   "license": "MIT",
   "author": "ChenChen913",
   "repository": {
@@ -23,7 +23,10 @@
     "start": "node scripts/run-with-log.mjs server.log --port 3000 --env NODE_ENV=production -- node .next/standalone/server.js",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test:icons": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-model-icons.mjs"
+    "test:icons": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-model-icons.mjs",
+    "test:api": "node scripts/api-regression-test.mjs",
+    "test:backup": "node scripts/api-backup-test.mjs",
+    "test:auth": "node scripts/api-auth-test.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

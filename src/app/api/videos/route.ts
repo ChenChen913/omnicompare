@@ -1,8 +1,9 @@
 /**
  * 视频墙清单 API（v1 视图，Step 8 起支持 ?project= 多项目）
  * GET    /api/videos[?project=id]        获取清单（count / layout / slots / settings）
- * PATCH  /api/videos[?project=id]        更新某位置 { slot, title?, aspectRatio? }（至少一项；
- *                           aspectRatio 为单卡比例覆盖，null = 恢复跟随全局，蓝图 §13）
+ * PATCH  /api/videos[?project=id]        更新某位置 { slot, title?, aspectRatio?, eval? }（至少一项；
+ *                           aspectRatio 为单卡比例覆盖，null = 恢复跟随全局，蓝图 §13；
+ *                           eval 为人工评测信息，字段级合并，null 字段 = 清除）
  * DELETE /api/videos?slot=n[&project=id]  移除某位置的内容（连同文件）
  * DELETE /api/videos?all=1[&project=id]   清空全部内容（保留数量与矩阵设置）
  *
@@ -16,6 +17,8 @@ import { resolveProjectParam } from '@/lib/v1-project-param';
 import { deleteFile } from '@/lib/project-store';
 import { applyAutoIcon } from '@/lib/model-icon-store';
 import { ASPECT_RATIOS, AspectRatio, FileMeta, TITLE_MAX } from '@/lib/types';
+import { mergeEval, parseEvalPatch, type EvalPatch } from '@/lib/eval';
+import { routeError } from '@/lib/api-error';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,17 +35,29 @@ function badRequest(message: string) {
 export async function GET(req: NextRequest) {
   const p = await resolveProjectParam(req);
   if (p.error) return p.error;
-  const manifest = await readManifest(p.id);
-  return NextResponse.json(manifest, { headers: noStore });
+  try {
+    const manifest = await readManifest(p.id);
+    return NextResponse.json(manifest, { headers: noStore });
+  } catch (err) {
+    return routeError(err);
+  }
 }
 
 export async function PATCH(req: NextRequest) {
   const body = (await req.json().catch(() => null)) as
-    | { slot?: unknown; title?: unknown; aspectRatio?: unknown }
+    | { slot?: unknown; title?: unknown; aspectRatio?: unknown; eval?: unknown }
     | null;
   if (!body) return badRequest('请求体格式错误');
-  if (body.title === undefined && body.aspectRatio === undefined) {
-    return badRequest('至少提供 title 或 aspectRatio 之一');
+  if (body.title === undefined && body.aspectRatio === undefined && body.eval === undefined) {
+    return badRequest('至少提供 title、aspectRatio 或 eval 之一');
+  }
+
+  // 评测信息：严格校验后合并（null 字段 = 清除该字段；未知字段忽略）
+  let evalPatch: EvalPatch | null = null;
+  if (body.eval !== undefined) {
+    const parsed = parseEvalPatch(body.eval);
+    if ('error' in parsed) return badRequest(parsed.error);
+    evalPatch = parsed.patch;
   }
 
   // 单卡比例覆盖：null = 恢复跟随全局；否则必须为合法比例选项
@@ -86,6 +101,15 @@ export async function PATCH(req: NextRequest) {
     }
     if (aspect !== undefined) {
       manifest.slots[slot].aspectRatio = aspect;
+    }
+    if (evalPatch) {
+      const target = manifest.slots[slot];
+      if (!target.video && !target.html && !target.image) {
+        return badRequest('该位置还没有内容，无法记录评测信息');
+      }
+      const merged = mergeEval(target.eval ?? undefined, evalPatch);
+      // 合并后为空 → 显式 null 清除（undefined 会被写路径理解为「未携带，保留原值」）
+      target.eval = merged ?? null;
     }
     try {
       await writeManifest(manifest, p.id);

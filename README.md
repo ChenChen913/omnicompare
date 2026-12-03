@@ -41,14 +41,17 @@ $ bun run dev
 
 把同一个 Prompt 喂给多个模型之后，产出散落在各自的标签页、下载目录和聊天窗口里，横向比较只能靠来回切换窗口。OmniCompare 把这些产出收进同一个页面矩阵：视频、图片、HTML 页面各占一格，同屏播放、同屏滚动、同屏对照。
 
-它不是视频网站，也不是文件管理器，定位是 AI 输出对比工具（AI Output Comparison Tool）。项目由前代「视频墙 Video Wall」演进而来，服务端持久化、矩阵布局、批量播放与上传链路全部继承；展示对象从视频扩展到图片与 HTML 页面之后更名为 OmniCompare。
+它不是视频网站，也不是文件管理器，定位是 AI 输出对比与人工评测工作台（AI Output Comparison & Evaluation Workbench）：除了并排看，还能记录每个结果的 Prompt、模型、耗时、成本与人工评分，回答「哪个模型更好、更符合预期、更划算」。项目由前代「视频墙 Video Wall」演进而来，服务端持久化、矩阵布局、批量播放与上传链路全部继承；展示对象从视频扩展到图片与 HTML 页面之后更名为 OmniCompare。
 
 ## 功能特性
 
 - **三类内容同矩阵**：视频（MP4 / MOV / WebM 等）、图片（PNG / JPG / GIF / WebP / SVG / BMP / AVIF）、HTML 页面；HTML 支持单文件（≤10MB）与 zip 页面包（≤50MB）。
 - **矩阵可调**：内容位 1–12 个，行 × 列任意组合，可在「自动排列」与手动矩阵之间切换；导入文件数超过内容位时自动扩位。
 - **多项目**：项目按「进行中 / 草稿 / 已归档」分组，内容、布局与设置互相隔离；顶栏切换，另有「库」视图总览。
-- **三种导入方式**：点击空位选择、整页拖拽、一键多选。上传时标题为空、而文件名里认得出模型，就只把模型名填进标题（`Kimi飞机发动机.mp4` → `Kimi`），文件名里的作品名等其余文字不会进标题。
+- **人工评测（轻量）**：每条内容可记录 Prompt、模型与版本、生成时间、耗时、成本、1–5 星评分、优缺点、备注与标签；未填写的内容保持原样显示。侧栏「评测汇总」按模型统计平均分/平均耗时/总成本，标出最佳结果，可导出 CSV，也能按评分一键重排。
+- **项目导出 / 导入**：单项目导出为 ZIP（清单 + 全部内容、图标、BGM、页面包资产），在另一台实例导入即可还原；导入会重新生成项目 id 与文件名，**只新增、不覆盖**。另有整实例备份与「新增式」恢复。
+- **访问密码（可选）**：设置 `OMNI_ACCESS_PASSWORD` 后，页面与全部写接口都要求登录（HttpOnly + SameSite=Lax 会话 Cookie、登录限流、同源校验）；不设置则保持单机零门槛。
+- **三种导入方式**：点击空位选择、整页拖拽、一键多选，另支持直接粘贴剪贴板图片（Ctrl/Cmd+V）。上传进度按文件显示百分比；上传时标题为空、而文件名里认得出模型，就只把模型名填进标题（`Kimi飞机发动机.mp4` → `Kimi`），文件名里的作品名等其余文字不会进标题。
 - **标题自动匹配模型图标**：内置 17 家厂商的模型图标（DeepSeek、ChatGPT、Claude、Gemini、通义千问、Kimi、豆包、腾讯混元、文心一言、小米 MiMo、智谱 GLM、MiniMax、阶跃星辰、讯飞星火、Mistral、Meta Llama、Grok）。标题写好即自动填到卡片标题左侧，改标题换了模型会跟着换图；中文名、英文名、系列名、社区俗称（如「大肥鱼」「羊驼」）都认，大小写 / 空格 / 各式横杠 / 全角字符 / 标点 emoji 一律不敏感。手动上传或手动移除的图标不会被自动覆盖，点头像 →「根据标题自动匹配」可随时重算。
 - **批量播放控制**：同时播放 / 暂停 / 循环 / 全局静音 / 倍速。纯 HTML 项目没有播放语义，主动作自动变为「刷新全部」。专注模式下空格 / F 键一键切换：视频与背景音乐从头同步起播 ⇄ 全部暂停，录屏全程无需鼠标入镜。「播放」菜单另提供「全部归零并暂停 / 全部归零并播放」：视频进度归零、网页重新载入、背景音乐归零（专注模式下 R 键 = 归零并暂停）。
 - **背景音乐**：项目级单轨 BGM，支持 MP3 / WAV / FLAC / M4A / AAC / OGG（单个 ≤50MB）；顶栏「音乐」按钮直接上传（已设置时带状态圆点，点击即更换），音量与移除收在「播放 → 背景音乐」子菜单，随项目保存。专注模式右下角还有一键「从头循环播放」：视频与背景音乐同步归零起播并循环，适配录屏场景。
@@ -70,7 +73,7 @@ bun install
 bun run dev
 ```
 
-打开 <http://localhost:3000>，把视频、图片或 HTML 文件拖进页面即可开始对比。
+打开 <http://localhost:3000>，把视频、图片或 HTML 文件拖进页面即可开始对比。默认不启用访问密码；要体验登录流程就用 `OMNI_ACCESS_PASSWORD=your-pass bun run dev`。
 
 `bun run dev` 不会自动打开浏览器。不想自己去敲地址就用 `bun run dev:open`：它会在服务真正能连上之后自动用默认浏览器打开 <http://localhost:3000>，并在终端打出一段醒目的访问地址提示（这段同时写进 `dev.log`，终端万一没刷出来也能去日志里查）。
 
@@ -86,21 +89,30 @@ bun run dev
 6. **调整顺序**：抓住卡片左上角的序号拖动即可重排。
 7. **单卡比例**：内容信息行上的比例按钮可让某一张卡片覆盖全局比例，「跟随」表示恢复。
 8. **移除**：卡片右下角垃圾桶删单个；顶栏垃圾桶清空全部（需确认，不可恢复）。
+9. **记评测**：点卡片信息行的星标按钮，填 Prompt / 模型 / 评分 / 优缺点等；侧栏「评测汇总」看平均分与最佳结果，可导出 CSV 或按评分重排。
+10. **备份与迁移**：侧栏「管理 → 导出项目 ZIP」导出单个项目；「库」视图右上角可下载整实例备份、导入备份（导入只新增，不覆盖现有项目）。
 
 zip 页面包的要求：包内根级必须有 `index.html`，页面内请用相对路径引用资源（绝对路径 `/x` 会落到主站而不是包内），资产扩展名走白名单，解压后总量 ≤120MB、文件数 ≤300。
 
 ## 配置
 
-服务端代码不读取任何环境变量，可配置项全部来自启动脚本与容器配置：
+服务端读取以下环境变量（全部可选，未设置时行为与旧版本一致）：
 
 | 环境变量 | 必填 | 默认值 | 说明 |
 |---|---|---|---|
+| `OMNI_ACCESS_PASSWORD` | 否 | 空（关闭鉴权） | 访问密码。设置后页面与全部写接口要求登录；公网部署必须设置 |
+| `OMNI_SESSION_SECRET` | 否 | 由密码派生 | 会话签名密钥；修改密码会自动让旧会话失效 |
+| `OMNI_SESSION_DAYS` | 否 | `30` | 会话有效期（1–365 天） |
+| `OMNI_DATA_DIR` | 否 | `<项目根>/data` | 数据目录；Docker 中默认 `/app/data` |
+| `OMNI_IMPORT_MAX_BYTES` | 否 | `4294967296`（4GB） | 导入备份包体积上限；反向代理的 `client_max_body_size` 要不小于它 |
 | `PORT` | 否 | `3000` | 生产监听端口 |
 | `NODE_ENV` | 否 | `production` | 由 `bun run start` 注入 |
 | `HOSTNAME` | 否 | `0.0.0.0` | 容器内监听地址 |
 | `TZ` | 否 | `Asia/Shanghai` | 容器时区 |
 | `KEEP` | 否 | `14` | `scripts/backup-data.sh` 的备份保留份数 |
 | `DEST` | 否 | `<仓库>/backups` | `scripts/backup-data.sh` 的输出目录 |
+
+完整示例见 [`.env.example`](./.env.example)。本地开发不设置任何变量即可直接 `bun run dev`。
 
 上传与容量上限写在 `src/lib/types.ts`，前后端共用同一份常量：
 
@@ -115,12 +127,28 @@ zip 页面包的要求：包内根级必须有 `index.html`，页面内请用相
 | `MAX_BUNDLE_FILES` | 300 | zip 页面包内文件数 |
 | `SLOT_MAX` | 12 | 内容位个数，同时也是 v2 接口的条目数上限 |
 
-数据全部落在 `data/` 一个目录里（已 gitignore）：备份 = 复制 `data/`，迁移 = 复制后重启。也可以直接用脚本：
+数据全部落在 `data/` 一个目录里（已 gitignore）：
+
+```text
+data/
+├── projects/<项目 id>/
+│   ├── manifest.json     # 项目清单（标题、顺序、布局、设置、评测信息）
+│   └── files/            # 视频、图片、HTML、图标、BGM、zip 页面包目录
+└── uploads/              # v1 遗留目录（迁移后仅剩 .bak，不建议依赖）
+```
+
+**备份与恢复**（三种方式，按粒度选择）：
+
+1. **单项目导出/导入**（推荐日常迁移）：侧栏「管理 → 导出项目 ZIP」→ 另一台实例「库 → 导入备份」。
+2. **整实例备份/恢复**：「库 → 整实例备份」下载全部项目；恢复时同样走「导入备份」，每个项目都会生成新 id 后新增，**绝不覆盖或删除现有项目**。确认无误后再手动删除旧项目。
+3. **文件级冷备**：停服后复制整个 `data/` 目录；或用脚本：
 
 ```sh
 bash scripts/backup-data.sh          # 打包到 backups/，默认保留 14 份
 KEEP=30 bash scripts/backup-data.sh  # 自定义保留份数
 ```
+
+导出的 ZIP 是普通压缩包，结构见 `src/lib/backup.ts` 文件头：`backup.json` + `projects/<id>/manifest.json` + `projects/<id>/files/**`。导入前会校验清单结构、文件是否齐全、路径是否越界，任何一项不通过都整体拒绝，不会留下半残项目。
 
 ## 部署
 
@@ -131,7 +159,7 @@ docker compose up -d --build     # 构建镜像并启动，监听 3000
 docker compose logs -f
 ```
 
-镜像为多阶段构建，运行时是 `node:24-slim` 加 standalone 产物，不含源码与依赖。健康检查每 30s 探测 `/api/videos`。
+镜像为多阶段构建，运行时是 `node:24-slim` 加 standalone 产物，不含源码与依赖。健康检查每 30s 探测 `/api`（公开的只读健康端点；不要改成 `/api/videos`，启用密码后它会 401）。
 
 不用 Docker 时：
 
@@ -142,7 +170,27 @@ bun run start                    # 生产模式，端口取 PORT，默认 3000
 
 `bun run build` 除了 `next build`，还会把 `.next/static` 与 `public` 拷进 `.next/standalone`，并在拷贝后自检——少了这些文件，服务会返回 200 的首页却在浏览器里显示空白。
 
-> ⚠️ **公网部署前必须自己加访问控制。** 本项目没有任何鉴权，所有访问者都能上传和删除内容。请在反向代理层加 Basic Auth、IP 白名单，或自行改造成登录制。`public/robots.txt` 因此默认 `Disallow: /`。
+### 公网部署：设置访问密码
+
+```sh
+OMNI_ACCESS_PASSWORD='一个至少 12 位的随机串' docker compose up -d --build
+```
+
+启用后：
+
+- 页面未登录会 302 到 `/login`；业务 API 返回 401（**服务端校验**，不靠前端隐藏按钮）。
+- 会话 Cookie 为 `HttpOnly` + `SameSite=Lax` + `Path=/`，HTTPS 下自动加 `Secure`；默认 30 天有效。
+- 登录失败按 IP 限流（10 分钟 8 次）；跨站 `Origin` 的写请求直接 403。
+- 修改 `OMNI_ACCESS_PASSWORD` 会让全部旧会话失效；也可设置独立的 `OMNI_SESSION_SECRET` 来单独轮换会话密钥。
+- 退出登录在顶栏右上角（仅启用密码时出现）。
+
+**安全模型边界（请知悉）**：
+
+- 这是单用户工具，不是多租户系统：登录后即拥有全部数据权限。
+- `/api/files/*` 与 `/api/bundles/*` 是内容直链，**不校验登录态**——它们服务于 HTML 沙箱 iframe 内的资源请求和视频 Range 播放，文件名是随机 UUID，属于「不可枚举的能力 URL」。不要把这类链接公开分享。
+- 登出只清除浏览器 Cookie（无状态会话），已被复制的 Cookie 在有效期内仍可用；怀疑泄露请改密码。
+- 反向代理的 `client_max_body_size` 需 ≥ 200MB（单视频上限）且 ≥ `OMNI_IMPORT_MAX_BYTES`（备份导入）。
+- 仍然建议在反向代理层再加一层 HTTPS 与 IP 白名单/限速（纵深防御）。`public/robots.txt` 默认 `Disallow: /`。
 
 ## 项目结构
 
@@ -151,10 +199,13 @@ src/
 ├── app/
 │   ├── layout.tsx                # 根布局：字体、主题 Provider、全局 Toaster
 │   ├── globals.css               # 主题令牌（@theme inline）、扫描源、防抖动规则
-│   ├── page.tsx                  # 首页，仅渲染 <VideoWall />
+│   ├── page.tsx                  # 首页：服务端鉴权门禁 + <VideoWall />
+│   ├── login/                    # 访问密码登录页（仅在启用 OMNI_ACCESS_PASSWORD 时可达）
 │   └── api/
+│       ├── auth/                 # 登录 / 登出 / 鉴权状态
 │       ├── videos/               # v1 视图端点（默认项目 / ?project=id）
-│       ├── projects/             # schema v2 端点（新 UI 与二次开发使用）
+│       ├── projects/             # schema v2 端点 + 项目导出 / 导入
+│       ├── backup/               # 整实例备份与恢复
 │       ├── files/[name]/         # 内容文件流（Range 206；HTML/SVG 强制沙箱头）
 │       └── bundles/[name]/[[...path]]/  # zip 包内资产
 ├── components/
@@ -162,18 +213,25 @@ src/
 │   ├── video/video-card.tsx      # 单格卡片：object-contain、拖拽上传、iframe 沙箱（memo 化）
 │   ├── video/wall/               # 主组件拆分：顶栏/侧栏/项目库/提示词栏/水印层/弹窗 + 域 hooks
 │   │   ├── top-bar.tsx           # 顶栏（品牌行 + 功能行：布局/播放/标题/填充/水印菜单）
-│   │   ├── sidebar.tsx           # 侧栏（项目卡/管理/视图导航/窗格列表）
+│   │   ├── sidebar.tsx           # 侧栏（项目卡/管理/导出/视图导航/窗格列表/评测汇总入口）
+│   │   ├── eval-dialog.tsx       # 人工评测编辑弹窗
+│   │   ├── eval-summary-dialog.tsx # 评测汇总（按模型统计 / CSV 导出 / 按评分排序）
+│   │   ├── auth-badge.tsx        # 顶栏退出登录（仅启用鉴权时出现）
 │   │   ├── use-wall-settings.ts  # 设置域：单一 state 对象 + 乐观更新 + 快照回滚
 │   │   ├── use-projects.ts       # 项目域：列表/切换/新建/改名/删除
 │   │   └── use-autofit.ts        # autoFit 不动点求解器 + 提示词栏宽/水印层对齐
 │   └── ui/                       # shadcn/ui 组件（只保留实际用到的，其余用 CLI 按需添加）
 └── lib/
     ├── types.ts                  # 前后端共享常量、类型与纯函数
+    ├── auth.ts                   # 单用户访问控制：会话签名、Cookie、限流、同源校验
+    ├── backup.ts                 # 项目/实例备份：流式 ZIP 导出、校验式导入、id 与文件名重映射
+    ├── backup-http.ts            # 导入请求的 HTTP 适配（raw zip / multipart）
+    ├── eval.ts                   # 评测字段校验、归一化、合并
     ├── settings-schema.ts        # settings 字段规格表：v1/v2 路由与归一化共用的唯一判据
     ├── project-store.ts          # v2 存储核心：项目锁、原子写、zip 流式解包、流式落盘
     ├── video-store.ts            # v1 兼容门面
-    ├── v1-project-param.ts       # v1 的 ?project= 解析
-    └── v2-project-param.ts       # v2 的 [id] 解析
+    ├── v1-project-param.ts       # v1 的 ?project= 解析（含鉴权）
+    └── v2-project-param.ts       # v2 的 [id] 解析（含鉴权）
 scripts/                          # 构建辅助、死代码扫描、测试、备份
 data/                             # 运行时数据（gitignore）
 standalone.html                   # 免部署单页精简版
@@ -191,9 +249,16 @@ bun run lint         # eslint .
 bun run build        # 生产构建（含 standalone 拷贝自检）
 
 # 启动服务后跑接口回归（零外部依赖，67 项断言）
-# ⚠️ 脚本收尾会清空默认项目的全部内容（all=1），只在本地开发环境跑，
-#    且跑之前确认默认项目里没有需要保留的内容；重要数据先备份 data/
+# ⚠️ 脚本收尾会清空默认项目的全部内容（all=1），只在开发/测试实例跑；
+#    建议用 OMNI_DATA_DIR 指向临时目录：OMNI_DATA_DIR=/tmp/omni-test bun run dev
 node scripts/api-regression-test.mjs
+
+# 备份 / 恢复 / 数据一致性（41 项）；需要能直接访问测试实例的数据目录
+OMNI_DATA_DIR=/tmp/omni-test node scripts/api-backup-test.mjs http://localhost:3000
+
+# 访问控制（25 项）：需另起一个启用密码的实例
+OMNI_ACCESS_PASSWORD=test-pass-12345 OMNI_DATA_DIR=/tmp/omni-auth PORT=3101 node .next/standalone/server.js
+node scripts/api-auth-test.mjs http://127.0.0.1:3101 test-pass-12345
 
 # 死代码体检：按 import 图列出不可达模块
 bun run scripts/find-dead-code.mjs
@@ -250,12 +315,14 @@ A：开发用 `PORT=3001 bun run dev`（脚本会明确提示"端口取自环境
 
 ## 已知限制
 
-- **无鉴权**：所有 API 没有任何认证，任何人可上传与删除。公网部署必须在反向代理层自己加访问控制。
-- **互斥锁仅单进程有效**：清单读改写靠进程内 Promise 队列串行化，多实例/多机部署会破坏一致性，需要改成文件锁、Redis 锁或数据库。
-- **上传不支持秒传与断点续传**：FormData 整包上传，超大视频会受服务器 body 上限约束（Next 默认无限制，反向代理常有限制，如 nginx 的 `client_max_body_size`）。
+- **单实例部署**：存储层是「本地文件 + 进程内 Promise 锁」，多进程/多副本共享同一 `data/` 会破坏一致性。项目明确只支持单实例；需要横向扩展得先换文件锁或数据库，这不是当前目标。
+- **单用户**：只有一层访问密码，没有多用户、角色与按项目隔离。邀请他人使用请自行评估。
+- **内容直链不鉴权**：`/api/files/*`、`/api/bundles/*` 依赖随机 UUID 作为能力 URL（原因见「安全模型边界」）。
+- **上传不支持秒传与断点续传**：FormData 整包上传，超大视频受服务器 body 上限约束（Next 默认无限制，反向代理常有限制，如 nginx 的 `client_max_body_size`）。
+- **未实现「通过 URL 导入」**：需要处理 SSRF、内网地址、恶意重定向与超大文件，安全成本高于收益，暂不做。
 - **未做跨浏览器测试矩阵**：界面用到 `aspect-ratio`、`scrollbar-gutter`、`100dvh` 等较新的 CSS 特性，建议使用近期版本的 Chrome / Edge / Safari / Firefox。
-  <!-- TODO: 需补充——给出实际验证过的浏览器与最低版本区间 -->
 - **zip 包内资源走文件系统顺序读取**，没有做视频级资产的 Range 支持；包内不要塞大视频。
+- **评测能力刻意保持轻量**：只有人工评分与汇总，没有自动评测、模型计费对账或跨项目统计。
 
 ## 如何贡献
 
@@ -264,9 +331,10 @@ A：开发用 `PORT=3001 bun run dev`（脚本会明确提示"端口取自环境
 ```sh
 bun run typecheck && bun run lint && bun run build
 node scripts/api-regression-test.mjs
+node scripts/api-backup-test.mjs
 ```
 
-四件套全绿再提 PR。改动涉及清单写入、上传校验、沙箱响应头时，请一并在 PR 说明里指出对应的是 [PROJECT.md](./PROJECT.md) §4.2 的哪条不变量。
+五件套全绿再提 PR。改动涉及访问控制、清单写入、上传校验、沙箱响应头时，请一并在 PR 说明里指出对应的安全边界或 [PROJECT.md](./PROJECT.md) §4.2 的哪条不变量。
 
 ## 许可证
 

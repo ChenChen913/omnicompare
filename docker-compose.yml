@@ -1,4 +1,5 @@
 services:
+  # 单实例部署：数据层使用「本地文件 + 进程内锁」，不支持多副本共享同一数据目录。
   omnicompare:
     build: .
     image: omnicompare:latest
@@ -11,9 +12,17 @@ services:
     environment:
       - NODE_ENV=production
       - TZ=Asia/Shanghai
+      # 公网部署请设置访问密码；留空 = 关闭鉴权（仅本机/受信内网）
+      - OMNI_ACCESS_PASSWORD=${OMNI_ACCESS_PASSWORD:-}
+      - OMNI_SESSION_SECRET=${OMNI_SESSION_SECRET:-}
+      - OMNI_SESSION_DAYS=${OMNI_SESSION_DAYS:-30}
+      # 默认 /app/data（与上面的挂载点一致）；如需改路径，记得同时改 -v 的容器侧路径
+      - OMNI_DATA_DIR=${OMNI_DATA_DIR:-/app/data}
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/videos').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      # /api 是公开健康检查端点（不返回业务数据）；/api/videos 启用鉴权后会 401，
+      # 拿它做健康检查会让容器被误判为 unhealthy。
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3

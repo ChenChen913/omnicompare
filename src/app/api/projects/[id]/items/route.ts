@@ -12,9 +12,9 @@ const noStore = { 'Cache-Control': 'no-store' } as const;
 
 type Ctx = { params: Promise<{ id: string }> };
 
-export async function GET(_req: NextRequest, { params }: Ctx) {
+export async function GET(req: NextRequest, { params }: Ctx) {
   const { id } = await params;
-  const resolved = await resolveProjectId(id);
+  const resolved = await resolveProjectId(id, req);
   if (resolved.error) return resolved.error;
 
   const project = await readProject(id);

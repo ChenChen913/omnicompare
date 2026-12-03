@@ -1,7 +1,7 @@
 'use client';
 
 import { memo, useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Code2, Image as ImageIcon, ImagePlus, Loader2, Pause, Play, RefreshCw, Sparkles, Trash2, UploadCloud } from 'lucide-react';
+import { Code2, Image as ImageIcon, ImagePlus, Loader2, Pause, Play, RefreshCw, Sparkles, Star, Trash2, UploadCloud } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
   AspectRatio,
@@ -28,6 +28,8 @@ import {
 export interface VideoCardProps {
   slot: Slot;
   uploading: boolean;
+  /** 上传进度 0-99（fetch 无法给出进度，父级用 XHR 上报）；undefined = 未知/未开始 */
+  uploadPercent?: number;
   loop: boolean;
   muted: boolean;
   /** 侧栏「当前窗格列表」点击定位时的高亮态 */
@@ -81,6 +83,8 @@ export interface VideoCardProps {
   onHtmlCaps?: (index: number, caps: HtmlCaps) => void;
   /** 单卡比例覆盖变更（null = 恢复跟随全局）；未传则不显示覆盖控件 */
   onAspectOverride?: (index: number, ar: AspectRatio | null) => void;
+  /** 打开该卡片的评测/评分弹窗；未传则不显示评测入口 */
+  onOpenEval?: (index: number) => void;
   /** 页面级拖拽导入进行中（用于在 iframe 上方临时铺一层可落放的护盾） */
   dragActive?: boolean;
   /** 拖拽排序手柄属性（dnd-kit attributes+listeners 合并后传入；
@@ -133,6 +137,7 @@ const ICON_BOX_MIN_H = 48;
 export const VideoCard = memo(function VideoCard({
   slot,
   uploading,
+  uploadPercent,
   loop,
   muted,
   highlighted,
@@ -161,6 +166,7 @@ export const VideoCard = memo(function VideoCard({
   onHtmlReady,
   onHtmlCaps,
   onAspectOverride,
+  onOpenEval,
   onFiles,
   onTitleChange,
   onIconFiles,
@@ -882,7 +888,19 @@ export const VideoCard = memo(function VideoCard({
         {uploading && (
           <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2.5 bg-black/70 backdrop-blur-sm">
             <Loader2 className="h-7 w-7 animate-spin text-primary" aria-hidden />
-            <p className="text-xs text-zinc-100">正在上传…</p>
+            <p className="text-xs tabular-nums text-zinc-100">
+              {typeof uploadPercent === 'number' && uploadPercent > 0
+                ? `正在上传 ${uploadPercent}%`
+                : '正在上传…'}
+            </p>
+            {typeof uploadPercent === 'number' && uploadPercent > 0 && (
+              <div className="h-1 w-24 overflow-hidden rounded-full bg-white/20" aria-hidden>
+                <div
+                  className="h-full rounded-full bg-primary transition-[width] duration-200"
+                  style={{ width: `${uploadPercent}%` }}
+                />
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -913,8 +931,38 @@ export const VideoCard = memo(function VideoCard({
               <span className="min-w-0 truncate" title={displayName}>
                 {displayName} · {formatBytes(displaySize)}
               </span>
+              {/* 评测摘要：模型名与评分只在填过之后出现，未评测的卡片保持原样 */}
+              {slot.eval?.model && (
+                <span
+                  className="hidden max-w-[7.5rem] shrink-0 truncate rounded border border-border/70 px-1 text-[10px] font-medium text-foreground/70 sm:inline"
+                  title={`模型：${slot.eval.model}`}
+                >
+                  {slot.eval.model}
+                </span>
+              )}
             </span>
             <span className="flex shrink-0 items-center gap-0.5">
+              {/* 人工评测：星级 + 入口；评分只在有值时着色，避免喧宾夺主 */}
+              {onOpenEval && (
+                <button
+                  type="button"
+                  onClick={() => onOpenEval(index)}
+                  title={slot.eval?.rating ? `评分 ${slot.eval.rating}/5 · 编辑评测` : '记录评测与评分'}
+                  aria-label={`位置 ${index + 1} 的评测${slot.eval?.rating ? `：${slot.eval.rating} 星` : ''}`}
+                  className={cn(
+                    'inline-flex items-center gap-0.5 rounded-md px-1.5 py-1 text-[11px] font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
+                    slot.eval?.rating
+                      ? 'text-amber-500 hover:bg-amber-500/10'
+                      : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                  )}
+                >
+                  <Star
+                    className={cn('h-3.5 w-3.5', slot.eval?.rating && 'fill-amber-400 text-amber-400')}
+                    aria-hidden
+                  />
+                  {slot.eval?.rating ? slot.eval.rating : ''}
+                </button>
+              )}
               {/* 单卡比例覆盖（蓝图 §13）：跟随全局或指定框型；null = 恢复跟随 */}
               {onAspectOverride && (
                 <DropdownMenu>

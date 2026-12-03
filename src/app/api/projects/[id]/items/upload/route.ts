@@ -19,7 +19,7 @@ import {
   writeProject,
 } from '@/lib/project-store';
 import { resolveProjectId } from '@/lib/v2-project-param';
-import { ContentItem, SLOT_MAX, TITLE_MAX } from '@/lib/types';
+import { ContentItem, MAX_FILE_SIZE, SLOT_MAX, TITLE_MAX } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -30,8 +30,14 @@ type Ctx = { params: Promise<{ id: string }> };
 
 export async function POST(req: NextRequest, { params }: Ctx) {
   const { id } = await params;
-  const resolved = await resolveProjectId(id);
+  const resolved = await resolveProjectId(id, req);
   if (resolved.error) return resolved.error;
+
+  // 先鉴权再解析 multipart（见 v1 上传路由同款说明）
+  const declared = Number(req.headers.get('content-length') ?? '');
+  if (Number.isFinite(declared) && declared > MAX_FILE_SIZE + 10 * 1024 * 1024) {
+    return NextResponse.json({ error: '文件超过 200MB 大小限制' }, { status: 413, headers: noStore });
+  }
 
   let form: FormData;
   try {

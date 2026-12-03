@@ -16,6 +16,7 @@ import { resolveProjectParam } from '@/lib/v1-project-param';
 import { applyAutoIcon } from '@/lib/model-icon-store';
 import { modelTitleFromFileName } from '@/lib/model-icon-rules';
 import type { FileMeta } from '@/lib/types';
+import { MAX_FILE_SIZE } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -26,6 +27,16 @@ const noStore = {
 } as const;
 
 export async function POST(req: NextRequest) {
+  // 先过鉴权/项目解析，再读请求体：否则未授权请求也能让服务端先把几百 MB
+  // multipart 解析进内存（白白的资源消耗），最后才被拒绝。
+  const p = await resolveProjectParam(req);
+  if (p.error) return p.error;
+
+  const declared = Number(req.headers.get('content-length') ?? '');
+  if (Number.isFinite(declared) && declared > MAX_FILE_SIZE + 10 * 1024 * 1024) {
+    return NextResponse.json({ error: '文件超过 200MB 大小限制' }, { status: 413, headers: noStore });
+  }
+
   let form: FormData;
   try {
     form = await req.formData();
@@ -54,9 +65,6 @@ export async function POST(req: NextRequest) {
   if ('error' in checked) {
     return NextResponse.json({ error: checked.error }, { status: 400, headers: noStore });
   }
-
-  const p = await resolveProjectParam(req);
-  if (p.error) return p.error;
 
   return withManifestLock(p.id, async () => {
     const manifest = await readManifest(p.id);

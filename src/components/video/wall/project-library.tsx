@@ -4,7 +4,7 @@
  * 项目库视图（Step D）：项目卡片网格，点击卡片打开对应工作台。
  * 排序：进行中 > 草稿 > 已归档，同组内按更新时间倒序。从 video-wall.tsx 拆出。
  */
-import { ChevronRight, Code2, Film, Image as ImageIcon } from 'lucide-react';
+import { ChevronRight, Code2, Download, Film, Image as ImageIcon, Loader2, Upload } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ProjectSummary } from '@/lib/types';
 import { STATUS_META } from './shared';
@@ -15,17 +15,49 @@ export function ProjectLibrary({
   projects,
   projectId,
   onOpen,
+  onImportBackupClick,
+  onBackupAll,
+  importingBackup,
 }: {
   projects: ProjectSummary[];
   projectId: string;
   onOpen: (id: string) => void;
+  /** 选择备份 ZIP 导入（新增项目，不覆盖） */
+  onImportBackupClick: () => void;
+  /** 下载整实例备份 */
+  onBackupAll: () => void;
+  importingBackup?: boolean;
 }) {
   return (
     <section className="w-full" aria-label="项目库">
-      <div className="flex items-baseline justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-[13px] text-muted-foreground">
           点击卡片打开对应工作台；新建项目在顶栏，改名/归档/删除在打开项目后的侧栏「管理」。
         </p>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onBackupAll}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+            title="下载全部项目与文件（ZIP）；恢复时走导入，新增而不覆盖"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden />
+            整实例备份
+          </button>
+          <button
+            type="button"
+            onClick={onImportBackupClick}
+            disabled={importingBackup}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50"
+          >
+            {importingBackup ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            ) : (
+              <Upload className="h-3.5 w-3.5" aria-hidden />
+            )}
+            {importingBackup ? '导入中…' : '导入备份'}
+          </button>
+        </div>
       </div>
       <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {[...projects]

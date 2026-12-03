@@ -1,12 +1,13 @@
 /**
  * 单条目 API（schema v2）
- * PATCH  /api/projects/[id]/items/[itemId]  { title?, aspectRatio?, order? }
+ * PATCH  /api/projects/[id]/items/[itemId]  { title?, aspectRatio?, order?, eval? }
  * DELETE /api/projects/[id]/items/[itemId]  删除条目并清理文件，其余条目紧凑重排
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { deleteFile, readProject, withProjectLock, writeProject } from '@/lib/project-store';
 import { resolveProjectId } from '@/lib/v2-project-param';
 import { ASPECT_RATIOS, AspectRatio, TITLE_MAX } from '@/lib/types';
+import { mergeEval, parseEvalPatch, type EvalPatch } from '@/lib/eval';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,13 +17,22 @@ type Ctx = { params: Promise<{ id: string; itemId: string }> };
 
 export async function PATCH(req: NextRequest, { params }: Ctx) {
   const { id, itemId } = await params;
-  const resolved = await resolveProjectId(id);
+  const resolved = await resolveProjectId(id, req);
   if (resolved.error) return resolved.error;
 
   const body = (await req.json().catch(() => null)) as
-    | { title?: unknown; aspectRatio?: unknown; order?: unknown }
+    | { title?: unknown; aspectRatio?: unknown; order?: unknown; eval?: unknown }
     | null;
   if (!body) return NextResponse.json({ error: '请求体格式错误' }, { status: 400, headers: noStore });
+
+  let evalPatch: EvalPatch | null = null;
+  if (body.eval !== undefined) {
+    const parsed = parseEvalPatch(body.eval);
+    if ('error' in parsed) {
+      return NextResponse.json({ error: parsed.error }, { status: 400, headers: noStore });
+    }
+    evalPatch = parsed.patch;
+  }
 
   return withProjectLock(id, async () => {
     const project = await readProject(id);
@@ -62,6 +72,13 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
       /* 纯位置调整不刷新 updatedAt（重排是布局意图，不是内容修改） */
     }
 
+    if (evalPatch) {
+      const merged = mergeEval(item.eval, evalPatch);
+      if (merged) item.eval = merged;
+      else delete item.eval;
+      item.updatedAt = new Date().toISOString();
+    }
+
     project.updatedAt = new Date().toISOString();
     await writeProject(project);
     // 重排会以浅拷贝替换元素，回查最新引用，避免返回重排前的旧对象
@@ -70,9 +87,9 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
   });
 }
 
-export async function DELETE(_req: NextRequest, { params }: Ctx) {
+export async function DELETE(req: NextRequest, { params }: Ctx) {
   const { id, itemId } = await params;
-  const resolved = await resolveProjectId(id);
+  const resolved = await resolveProjectId(id, req);
   if (resolved.error) return resolved.error;
 
   return withProjectLock(id, async () => {

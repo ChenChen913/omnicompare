@@ -31,6 +31,9 @@ function parseSlot(raw: string | null): number | null {
 }
 
 export async function POST(req: NextRequest) {
+  const p = await resolveProjectParam(req);
+  if (p.error) return p.error;
+
   let form: FormData;
   try {
     form = await req.formData();
@@ -84,9 +87,6 @@ export async function POST(req: NextRequest) {
       { status: 400, headers: noStore },
     );
   }
-
-  const p = await resolveProjectParam(req);
-  if (p.error) return p.error;
 
   return withManifestLock(p.id, async () => {
     const manifest = await readManifest(p.id);

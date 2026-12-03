@@ -40,16 +40,21 @@ After feeding the same prompt to several models, the outputs end up scattered ac
 and chat windows, and comparing them means switching windows. OmniCompare collects them into one page matrix: each
 video, image, or HTML page takes one cell, so you can play, scroll, and compare them on a single screen.
 
-It is not a video site and not a file manager. It is an AI output comparison tool. The project evolved from an earlier
-"Video Wall": server-side persistence, matrix layout, batch playback, and the upload pipeline were all inherited, and
-the product was renamed once images and HTML pages joined videos.
+It is not a video site and not a file manager. It is an AI output comparison and evaluation workbench: besides
+side-by-side viewing, each result can carry its prompt, model, latency, cost, and a human rating, so you can answer
+"which model is better, closer to the brief, and cheaper". The project evolved from an earlier "Video Wall":
+server-side persistence, matrix layout, batch playback, and the upload pipeline were all inherited, and the product was
+renamed once images and HTML pages joined videos.
 
 ## Features
 
 - **Three content types in one matrix**: videos (MP4 / MOV / WebM and other common formats), images (PNG / JPG / GIF / WebP / SVG / BMP / AVIF), and HTML pages. HTML accepts either a single file (≤10MB) or a zip page bundle (≤50MB).
 - **Adjustable matrix**: 1–12 content slots with any row × column combination; switch between automatic layout and an explicit matrix; slots expand automatically when you import more files than slots.
 - **Multi-project**: projects are grouped as active / draft / archived and are fully isolated from each other. Switch from the top bar, or browse everything in the Library view.
-- **Three import paths**: click an empty slot, drag files onto the page, or multi-select import. When a slot has no title yet but the file name contains a recognizable model, only the model name is filled in (e.g. `Kimi-plane-engine.mp4` → `Kimi`); the rest of the file name never becomes the title.
+- **Lightweight human evaluation**: each item can record prompt, model and version, generation time, latency, cost, a 1–5 star rating, pros/cons, notes, and tags; items without evaluation look exactly as before. The sidebar's "Evaluation summary" aggregates average rating / latency / cost per model, highlights the best result, exports CSV, and can reorder the matrix by rating.
+- **Project export / import**: export one project as a ZIP (manifest plus every video, image, icon, BGM, and bundle asset) and import it on another instance. Import always regenerates project ids and file names and **only adds, never overwrites**. A whole-instance backup and additive restore are available too.
+- **Optional access password**: set `OMNI_ACCESS_PASSWORD` and the page plus every write API require login (HttpOnly + SameSite=Lax session cookie, login rate limiting, same-origin checks); leave it unset and local use stays zero-friction.
+- **Three import paths plus clipboard paste**: click an empty slot, drag files onto the page, multi-select import, or press Ctrl/Cmd+V with an image on the clipboard. Uploads show per-file percentage progress. When a slot has no title yet but the file name contains a recognizable model, only the model name is filled in (e.g. `Kimi-plane-engine.mp4` → `Kimi`); the rest of the file name never becomes the title.
 - **Model icons matched from the title**: ships 17 vendor icons (DeepSeek, ChatGPT, Claude, Gemini, Qwen, Kimi, Doubao, Hunyuan, ERNIE, Xiaomi MiMo, Zhipu GLM, MiniMax, StepFun, iFlytek Spark, Mistral, Meta Llama, Grok). Type a model name into the title and the matching icon is filled in to its left; changing the title to another vendor swaps the icon. Chinese names, English names, model families, and community nicknames (e.g. "大肥鱼" for DeepSeek, "羊驼" for Llama) all match, and case, spaces, dashes, full-width characters, punctuation, and emoji are ignored. Icons you uploaded or removed by hand are never overwritten; the icon menu offers "Match from title" to re-run detection at any time.
 - **Batch playback**: play-all / pause / loop / global mute / playback rate. Pure-HTML projects have no playback semantics, so the primary action becomes "Refresh all". In Focus mode, Space / F toggles one-key playback (videos and BGM rewind together and start in sync) ⇄ pause-all — no mouse on screen while recording. The "Play" menu also offers "Reset all (paused)" / "Reset all (playing)": videos rewind to 0, pages reload, BGM rewinds (R key = reset paused in Focus mode).
 - **Background music**: one project-level BGM track, supporting MP3 / WAV / FLAC / M4A / AAC / OGG (≤50MB each). Upload it from the "Music" button in the top bar (a status dot appears once set; clicking again replaces it); volume and removal live in "Play → Background music", stored per project. Focus mode adds a one-click "loop from the start" button in the bottom-right corner: videos and the music rewind together, start in sync, and loop — built for screen recording.
@@ -71,7 +76,8 @@ bun install
 bun run dev
 ```
 
-Open <http://localhost:3000> and drag videos, images, or HTML files onto the page.
+Open <http://localhost:3000> and drag videos, images, or HTML files onto the page. Authentication is off by default;
+to try the login flow, start with `OMNI_ACCESS_PASSWORD=your-pass bun run dev`.
 
 `bun run dev` does not open a browser. If you would rather not type the URL, use `bun run dev:open`: once the server actually accepts connections it opens <http://localhost:3000> in your default browser and prints a prominent access-address banner (also written to `dev.log`, so it is there even if the terminal fails to repaint).
 
@@ -90,6 +96,8 @@ depend on the main application.
 6. **Reorder**: drag the number badge in a card's top-left corner.
 7. **Per-card ratio**: the ratio button on the info row overrides the global ratio for that card; "Follow" restores it.
 8. **Remove**: the trash icon on a card removes one item; the trash icon in the top bar clears everything (with confirmation, irreversible).
+9. **Record an evaluation**: click the star button on a card's info row to fill in prompt / model / rating / pros and cons. The sidebar's "Evaluation summary" shows averages and the best result, and can export CSV or reorder by rating.
+10. **Back up and migrate**: "Manage → Export project ZIP" in the sidebar exports one project; the Library toolbar can download a whole-instance backup and import one (import only adds, never overwrites).
 
 zip page bundle requirements: a root-level `index.html` is required, assets must be referenced with relative paths
 (an absolute `/x` resolves against the site rather than the bundle), asset extensions go through an allowlist, and the
@@ -97,16 +105,23 @@ bundle must stay within 120MB uncompressed and 300 files.
 
 ## Configuration
 
-Server code reads no environment variables; everything configurable comes from the start scripts and container config:
+The server reads the following environment variables (all optional; without them behavior is unchanged):
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
+| `OMNI_ACCESS_PASSWORD` | No | empty (auth off) | Access password. When set, the page and all write APIs require login. Always set it on a public deployment |
+| `OMNI_SESSION_SECRET` | No | derived from the password | Session signing key; changing the password invalidates existing sessions |
+| `OMNI_SESSION_DAYS` | No | `30` | Session lifetime in days (1–365) |
+| `OMNI_DATA_DIR` | No | `<repo>/data` | Data directory; `/app/data` in Docker |
+| `OMNI_IMPORT_MAX_BYTES` | No | `4294967296` (4GB) | Import archive size cap; the reverse proxy's `client_max_body_size` must be at least this |
 | `PORT` | No | `3000` | Production listen port |
 | `NODE_ENV` | No | `production` | Injected by `bun run start` |
 | `HOSTNAME` | No | `0.0.0.0` | Listen address inside the container |
 | `TZ` | No | `Asia/Shanghai` | Container time zone |
 | `KEEP` | No | `14` | How many backups `scripts/backup-data.sh` keeps |
 | `DEST` | No | `<repo>/backups` | Output directory of `scripts/backup-data.sh` |
+
+See [`.env.example`](./.env.example) for a ready-to-copy template.
 
 Upload and capacity limits live in `src/lib/types.ts` and are shared by client and server:
 
@@ -121,12 +136,30 @@ Upload and capacity limits live in `src/lib/types.ts` and are shared by client a
 | `MAX_BUNDLE_FILES` | 300 | Files inside a zip page bundle |
 | `SLOT_MAX` | 12 | Content slots, and the item cap of the v2 API |
 
-All state lives in the `data/` directory (gitignored): a backup is a copy of `data/`. There is also a script:
+All state lives in the `data/` directory (gitignored):
+
+```text
+data/
+├── projects/<project id>/
+│   ├── manifest.json     # Project manifest (title, order, layout, settings, evaluation)
+│   └── files/            # Videos, images, HTML, icons, BGM, zip bundle directories
+└── uploads/              # v1 legacy directory (only .bak leftovers after migration)
+```
+
+**Backup and restore** — three levels, pick one:
+
+1. **Single project export/import** (recommended for migrations): "Manage → Export project ZIP" in the sidebar, then "Library → Import backup" on the other instance.
+2. **Whole-instance backup/restore**: "Library → Instance backup" downloads everything; restoring goes through the same import, which creates **new ids** and never overwrites or deletes existing projects. Delete the old ones manually once you are satisfied.
+3. **Cold file copy**: with the server stopped, copy `data/`; or use the script:
 
 ```sh
 bash scripts/backup-data.sh          # archive into backups/, keeping 14 by default
 KEEP=30 bash scripts/backup-data.sh  # custom retention
 ```
+
+Exported ZIPs are ordinary archives (`backup.json` + `projects/<id>/manifest.json` + `projects/<id>/files/**`). Import
+validates the manifest shape, checks that referenced files exist, and rejects path traversal; any failure rejects the
+whole archive, so a half-imported project is never left behind.
 
 ## Deployment
 
@@ -138,7 +171,8 @@ docker compose logs -f
 ```
 
 The image is a multi-stage build; the runtime is `node:24-slim` plus the standalone output, without source or
-dependencies. A health check probes `/api/videos` every 30 seconds.
+dependencies. A health check probes `/api` every 30 seconds (a public read-only health endpoint; do not switch it to
+`/api/videos`, which returns 401 once a password is set).
 
 Without Docker:
 
@@ -150,9 +184,31 @@ bun run start                    # production mode, port from PORT, default 3000
 Besides `next build`, `bun run build` copies `.next/static` and `public` into `.next/standalone` and verifies the copy
 afterwards. Without those files the server returns a 200 homepage that renders as a blank page in the browser.
 
-> ⚠️ **Add access control before exposing this to the internet.** The project has no authentication at all; any
-> visitor can upload and delete content. Put Basic Auth or an IP allowlist in front of it, or add a login layer.
-> For the same reason `public/robots.txt` disallows all crawlers by default.
+### Public deployment: set an access password
+
+```sh
+OMNI_ACCESS_PASSWORD='a-random-string-at-least-12-chars' docker compose up -d --build
+```
+
+Once enabled:
+
+- Unauthenticated page loads redirect (302) to `/login`; business APIs return 401. Enforcement is **server-side**, not hidden buttons.
+- The session cookie is `HttpOnly` + `SameSite=Lax` + `Path=/`, gains `Secure` under HTTPS, and lasts 30 days by default.
+- Failed logins are rate-limited per IP (8 per 10 minutes); cross-site `Origin` on writes is rejected with 403.
+- Changing `OMNI_ACCESS_PASSWORD` invalidates every session; `OMNI_SESSION_SECRET` rotates the signing key separately.
+- Sign out from the top-right badge (only shown when auth is enabled).
+
+**Security model boundaries** (please read):
+
+- This is a single-user tool, not multi-tenant: once logged in, you own all data.
+- `/api/files/*` and `/api/bundles/*` are content URLs that **do not require auth** — they serve HTML sandbox iframe
+  subresources and video Range requests, and their names are random UUIDs, i.e. unguessable capability URLs. Do not
+  share those links publicly.
+- Logout only clears the browser cookie (stateless sessions); a copied cookie stays valid until it expires. Change the
+  password if you suspect leakage.
+- The reverse proxy's `client_max_body_size` must cover 200MB uploads and `OMNI_IMPORT_MAX_BYTES` for restores.
+- Still put HTTPS and (ideally) IP allowlisting/rate limits in front of it as defense in depth. `public/robots.txt`
+  disallows all crawlers by default.
 
 ## Project structure
 
@@ -161,22 +217,32 @@ src/
 ├── app/
 │   ├── layout.tsx                # Root layout: fonts, theme provider, global toaster
 │   ├── globals.css               # Theme tokens (@theme inline), scan sources, anti-jitter rules
-│   ├── page.tsx                  # Home page, renders <VideoWall />
+│   ├── page.tsx                  # Home page: server-side auth gate + <VideoWall />
+│   ├── login/                    # Access-password login page (reachable only when auth is enabled)
 │   └── api/
+│       ├── auth/                 # Login / logout / auth status
 │       ├── videos/               # v1 view endpoints (default project / ?project=id)
-│       ├── projects/             # schema v2 endpoints (new UI and further development)
+│       ├── projects/             # schema v2 endpoints + project export / import
+│       ├── backup/               # Whole-instance backup and restore
 │       ├── files/[name]/         # Content file stream (Range 206; sandboxed headers for HTML/SVG)
 │       └── bundles/[name]/[[...path]]/  # Assets inside a zip bundle
 ├── components/
 │   ├── video/video-wall.tsx      # Main component: top bar, grid, batch logic, multi-project
 │   ├── video/video-card.tsx      # One cell: object-contain, drag upload, sandboxed iframe
+│   ├── video/wall/               # Extracted wall UI: top bar / sidebar / library / dialogs + hooks
+│   │   ├── eval-dialog.tsx       # Human evaluation editor
+│   │   ├── eval-summary-dialog.tsx # Per-model summary, CSV export, reorder by rating
+│   │   └── auth-badge.tsx        # Top-bar sign-out (only when auth is enabled)
 │   └── ui/                       # shadcn/ui components (only the ones in use)
 └── lib/
     ├── types.ts                  # Shared constants, types, and pure helpers
+    ├── auth.ts                   # Single-user auth: session signing, cookies, rate limit, origin check
+    ├── backup.ts                 # Project/instance backup: streaming export, validated import
+    ├── eval.ts                   # Evaluation validation, normalization, merge
     ├── project-store.ts          # v2 storage core: project lock, atomic writes, streaming unzip
     ├── video-store.ts            # v1 compatibility facade
-    ├── v1-project-param.ts       # v1 ?project= resolution
-    └── v2-project-param.ts       # v2 [id] resolution
+    ├── v1-project-param.ts       # v1 ?project= resolution (with auth)
+    └── v2-project-param.ts       # v2 [id] resolution (with auth)
 scripts/                          # build helpers, dead-code scan, tests, backups
 data/                             # Runtime data (gitignored)
 standalone.html                   # Zero-dependency single-file version
@@ -196,11 +262,17 @@ bun run typecheck    # tsc --noEmit
 bun run lint         # eslint .
 bun run build        # production build (with a standalone copy self-check)
 
-# API regression suite (no external dependencies, 62 assertions)
+# API regression suite (no external dependencies, 67 assertions)
 # ⚠️ The script wipes ALL content of the default project at the end (all=1).
-#    Run it only against a local development environment, and make sure the
-#    default project holds nothing you need; back up data/ first if it does.
+#    Run it against a test instance only, e.g. OMNI_DATA_DIR=/tmp/omni-test bun run dev
 node scripts/api-regression-test.mjs
+
+# Backup / restore / data consistency (41 assertions)
+OMNI_DATA_DIR=/tmp/omni-test node scripts/api-backup-test.mjs http://localhost:3000
+
+# Access control (25 assertions): start a second instance with a password
+OMNI_ACCESS_PASSWORD=test-pass-12345 OMNI_DATA_DIR=/tmp/omni-auth PORT=3101 node .next/standalone/server.js
+node scripts/api-auth-test.mjs http://127.0.0.1:3101 test-pass-12345
 
 # Dead-code scan: lists unreachable modules from the import graph
 bun run scripts/find-dead-code.mjs
@@ -266,12 +338,14 @@ so it never drifts silently). For production, use `PORT=8080 bun run start`.
 
 ## Known limitations
 
-- **No authentication**: every API is unauthenticated, so anyone can upload and delete. Access control is your responsibility before going public.
-- **The mutex only works in a single process**: manifest read-modify-write is serialized by an in-process promise queue. Multiple instances or machines break consistency; you would need a file lock, a Redis lock, or a database.
+- **Single-instance only**: the storage layer is local files plus an in-process promise lock. Multiple processes or replicas sharing one `data/` directory will corrupt consistency. Scaling horizontally requires file locks or a database, which is out of scope.
+- **Single user**: there is one access password, with no users, roles, or per-project isolation.
+- **Content URLs are unauthenticated**: `/api/files/*` and `/api/bundles/*` rely on random UUIDs as capability URLs (see "Security model boundaries").
 - **No resumable or deduplicated uploads**: uploads are whole-body FormData requests, so large videos are bounded by the server body limit (Next has none by default, but reverse proxies usually do, for example nginx's `client_max_body_size`).
+- **No "import from URL"**: it needs SSRF, private-network, redirect, and oversized-download defenses; the security cost outweighs the benefit, so it is deliberately not implemented.
 - **No cross-browser test matrix**: the UI uses newer CSS features such as `aspect-ratio`, `scrollbar-gutter`, and `100dvh`. Recent versions of Chrome / Edge / Safari / Firefox are recommended.
-  <!-- TODO: 需补充——给出实际验证过的浏览器与最低版本区间 -->
 - **Assets inside a zip bundle are served by plain file reads**, without Range support for video-sized assets. Do not put large videos in a bundle.
+- **Evaluation stays deliberately lightweight**: human ratings and summaries only — no automatic judging, billing reconciliation, or cross-project analytics.
 
 ## Contributing
 
@@ -281,10 +355,11 @@ Issues and pull requests are welcome at
 ```sh
 bun run typecheck && bun run lint && bun run build
 node scripts/api-regression-test.mjs
+node scripts/api-backup-test.mjs
 ```
 
-If your change touches manifest writes, upload validation, or sandbox response headers, please name the relevant
-invariant from [PROJECT.md](./PROJECT.md) §4.2 in the pull request description.
+If your change touches access control, manifest writes, upload validation, or sandbox response headers, please name the
+relevant security boundary or the invariant from [PROJECT.md](./PROJECT.md) §4.2 in the pull request description.
 
 ## License
 

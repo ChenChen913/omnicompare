@@ -12,6 +12,7 @@ import { promises as fsp } from 'fs';
 import { projectDir, readProject, withProjectLock, writeProject } from '@/lib/project-store';
 import { resolveProjectId } from '@/lib/v2-project-param';
 import { DEFAULT_PROJECT_ID } from '@/lib/types';
+import { routeError } from '@/lib/api-error';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,18 +20,22 @@ const noStore = { 'Cache-Control': 'no-store' } as const;
 
 type Ctx = { params: Promise<{ id: string }> };
 
-export async function GET(_req: NextRequest, { params }: Ctx) {
+export async function GET(req: NextRequest, { params }: Ctx) {
   const { id } = await params;
-  const resolved = await resolveProjectId(id);
+  const resolved = await resolveProjectId(id, req);
   if (resolved.error) return resolved.error;
 
-  const project = await readProject(id);
-  return NextResponse.json(project, { headers: noStore });
+  try {
+    const project = await readProject(id);
+    return NextResponse.json(project, { headers: noStore });
+  } catch (err) {
+    return routeError(err);
+  }
 }
 
 export async function PATCH(req: NextRequest, { params }: Ctx) {
   const { id } = await params;
-  const resolved = await resolveProjectId(id);
+  const resolved = await resolveProjectId(id, req);
   if (resolved.error) return resolved.error;
 
   const body = (await req.json().catch(() => null)) as
@@ -57,12 +62,12 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
   });
 }
 
-export async function DELETE(_req: NextRequest, { params }: Ctx) {
+export async function DELETE(req: NextRequest, { params }: Ctx) {
   const { id } = await params;
   if (id === DEFAULT_PROJECT_ID) {
     return NextResponse.json({ error: '默认项目不可删除' }, { status: 403, headers: noStore });
   }
-  const resolved = await resolveProjectId(id);
+  const resolved = await resolveProjectId(id, req);
   if (resolved.error) return resolved.error;
 
   await withProjectLock(id, async () => {

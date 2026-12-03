@@ -6,7 +6,7 @@
 
 ## 1. 产品核心定位
 
-**OmniCompare（灵动对比）** 是一个多内容并行对比工作台：把多个 AI 模型 / AI 工具对同一 Prompt 生成的结果（视频、HTML 网页，后续图片、SVG 等）放进同一个页面矩阵中并行展示，用于视觉对比与评估。它不是视频网站，不是文件管理器，定位是 **AI Benchmark / AI Output Comparison Tool**。
+**OmniCompare（灵动对比）** 是一个多内容并行对比与人工评测工作台：把多个 AI 模型 / AI 工具对同一 Prompt 生成的结果（视频、图片、HTML 网页）放进同一个页面矩阵中并行展示，并记录 Prompt、模型、耗时、成本与人工评分，用于视觉对比与结果评估。它不是视频网站，不是文件管理器，定位是 **AI Output Comparison & Evaluation Workbench**。
 
 前代产品「视频墙 Video Wall」是本产品的视频子系统，其服务端持久化、矩阵布局、批量播放、上传链路全部继承。产品名由「视频墙」更名为「OmniCompare / 灵动对比」，因为展示对象不再限于视频。
 
@@ -27,6 +27,11 @@
 | D11 | 顶栏随内容自动适配 + 恒定高度 | 顶栏形态由项目内容**全自动派生**、无需用户选择模式：含视频 → 「同时播放 / 暂停」；纯 HTML → 主动作变为「刷新全部」（重载全部 iframe 回到初始状态），显示菜单中循环/静音/速度禁用并提示；混合项目播放组与刷新组并存语义按类型生效；空项目仅布局/导入。项目切换器条目以角标（🎬视频数 / `</>`网页数）预告形态，侧栏项目卡显示「x 视频 · y 网页」构成。结构上顶栏**固定两行**（第一行品牌+项目切换+使用须知书本按钮+主题；第二行功能按钮不换行、窄屏横向滑动），行高不随按钮显隐变化——修复切换项目时 flex-wrap 行数 1↔2 跳变把主体内容推上推下的「一缩一缩」震动（1024px 视口实测 header 65↔115px，修复后双向往返恒 113px）。底部常驻注意事项移除，改为项目切换器右侧书本按钮弹出「使用须知」Dialog（点空白/Esc/关闭按钮均可关）（2026-08-29 用户反馈） |
 | D12 | 弹层零位移 + 侧栏把手居中 | 根治第二类「一缩一缩」（横向）：Radix modal 弹层（DropdownMenu/Dialog/AlertDialog）打开时 react-remove-scroll-bar 会给 `body[data-scroll-locked]` 注入 `margin-right: 滚动条宽度 !important` 的间隙补偿，而本项目 html 强制常驻滚动条（`overflow-y: scroll + scrollbar-gutter: stable`），滚动条从不消失，补偿纯有害——每次弹层开/关整个 body 被压窄/弹回 15~17px（弹层测量与注入机制详见 globals.css 注释）；无头测试环境是 overlay 滚动条（gap 恒 0）故此前自动化无法复现，验证脚本用 `defineProperty` 桩化 `window.innerWidth` 模拟经典滚动条（scripts/test-shrink.sh）。修复：`html body[data-scroll-locked]{margin-right:0!important;padding-right:0!important}`（特异性 0-1-2 压过注入的 0-1-1），弹层滚动锁定功能不受影响（实测开合 bodyMR 恒 0、headerH 恒 113、主题按钮与主内容零位移）。侧栏收缩把手从 `mt-20` 偏上位置改为**垂直居中于侧栏可视区**：sticky 容器定高 `calc(100dvh-146px)`（顶栏下沿 130px + 底部留白 16px）+ 把手 `self-center`，滚动/收起/展开时把手位置恒定（实测 900 视口下 top 恒 475、滚动 270px 后仍钉在原地）（2026-08-29 用户反馈） |
 | D13 | 设置入口评估（二期 Step E） | 侧栏「设置」入口**维持占位禁用**：全部设置项已收编于顶栏「布局」（比例/矩阵/数量）与「显示」（循环/静音/速度/标题/属性/模糊填充）两个弹层，独立设置页属重复入口；侧栏入口的 title 提示「设置已收编于顶栏」。待出现真正的全局设置（如外链 CDN 开关、鉴权配置）再启用（2026-08-30 评估） |
+| D14 | 访问控制 | **单用户访问密码**（`OMNI_ACCESS_PASSWORD`，空=关闭），不做多用户。HMAC 无状态会话 + HttpOnly/SameSite=Lax Cookie + 登录限流 + 写请求同源校验；鉴权放在共享 project resolver 内，覆盖全部业务路由。不引入 Next middleware（Next 16 默认 10MB body 限制会截断 200MB 视频）。公开端点仅 `/api`、`/api/auth/*`、`/api/files/*`、`/api/bundles/*`（2026-12-03） |
+| D15 | 备份与迁移 | ZIP 与 `data/` 同构（`backup.json` v1 + `projects/<id>/**`），流式导出/解包；导入**只新增、不覆盖**，项目 id 与文件名全部重映射，重名追加「（导入）」；导入前逐条路径/限额/引用文件校验，失败不落盘（2026-12-03） |
+| D16 | 评测数据模型 | 1–5 星人工评分，字段存 `manifest.items[].eval`（不另建文件、不升 schema）：prompt/model/modelVersion/generatedAt/durationMs/costUSD/rating/pros/cons/notes/tags，全部可选；写入三态 undefined/null/对象合并；旧清单无需迁移（2026-12-03） |
+| D17 | 部署边界 | 明确**只支持单实例**：存储是本地文件 + 进程内锁，不做 Redis/数据库，也不假装支持多副本；公网部署需设密码，并建议叠加 HTTPS 与白名单（2026-12-03） |
+| D18 | 导入体验 | 新增剪贴板粘贴图片（仅含 image/* 时接管）、上传百分比进度（XHR）、项目/实例备份入口；不新增「URL 导入」（SSRF 风险高于收益）（2026-12-03） |
 
 ## 3. 与现有项目的复用清单
 

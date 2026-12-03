@@ -10,6 +10,7 @@
  */
 import { randomUUID } from 'crypto';
 import { normalizeSettingsFieldsPartial } from './settings-schema';
+import { normalizeEval } from './eval';
 import {
   ContentItem,
   ContentKind,
@@ -166,6 +167,15 @@ export async function writeManifest(
       title: slot.title,
       order,
       aspectRatio: slot.aspectRatio !== undefined ? slot.aspectRatio ?? null : existing?.aspectRatio ?? null,
+      // 评测信息携带语义（v1 视图）：undefined = 视图未携带（旧客户端/普通写路径，保留原值）；
+      // null = 显式清除；对象 = 归一化后写入
+      ...(slot.eval !== undefined
+        ? slot.eval
+          ? { eval: normalizeEval(slot.eval) }
+          : {}
+        : existing?.eval
+          ? { eval: existing.eval }
+          : {}),
       ...(icon ? { icon } : {}),
       ...(iconMode ? { iconMode } : {}),
       ...(iconPreset ? { iconPreset } : {}),

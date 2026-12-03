@@ -18,7 +18,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 export async function PATCH(req: NextRequest, { params }: Ctx) {
   const { id } = await params;
-  const resolved = await resolveProjectId(id);
+  const resolved = await resolveProjectId(id, req);
   if (resolved.error) return resolved.error;
 
   const body = (await req.json().catch(() => null)) as

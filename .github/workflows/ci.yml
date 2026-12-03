@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  verify:
+  quality:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,10 +43,14 @@ jobs:
       - name: 安装依赖
         run: bun install --frozen-lockfile
 
-      # 接口回归（62 项断言，每项对应一个真实存在过的缺陷）：
+      # 接口回归（60+ 项断言，当前 67 项；每项对应一个真实存在过的缺陷）：
       # 起 dev server → 就绪探活 → 跑测试。CI 是全新 checkout（无 data/），
       # 测试收尾清空默认项目内容的副作用在这里无数据可丢。
+      # 显式指定 OMNI_DATA_DIR：备份测试会直接写坏一份清单来验证「损坏时不覆盖」，
+      # 必须落在临时目录，绝不能碰真实数据。
       - name: 启动开发服务器
+        env:
+          OMNI_DATA_DIR: ${{ runner.temp }}/omni-data
         run: |
           nohup bun run dev > dev.log 2>&1 &
           for i in $(seq 1 60); do
@@ -63,6 +67,11 @@ jobs:
       - name: 接口回归测试
         run: node scripts/api-regression-test.mjs
 
+      - name: 备份/恢复与数据一致性测试
+        env:
+          OMNI_DATA_DIR: ${{ runner.temp }}/omni-data
+        run: node scripts/api-backup-test.mjs
+
       # 测试失败时保留 dev.log 便于排查
       - name: 上传服务日志（失败时）
         if: failure()
@@ -70,4 +79,49 @@ jobs:
         with:
           name: dev-log
           path: dev.log
+          retention-days: 7
+
+  security:
+    runs-on: ubuntu-latest
+    env:
+      OMNI_ACCESS_PASSWORD: ci-test-password-9f3a
+      OMNI_DATA_DIR: ${{ runner.temp }}/omni-auth-data
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: 安装依赖
+        run: bun install --frozen-lockfile
+
+      - name: 生产构建
+        run: bun run build
+
+      # 鉴权只在启用密码的实例上生效：这里跑生产产物，验证未登录拦截、
+      # Cookie 属性、CSRF、限流，以及未授权上传不会先解析 multipart。
+      - name: 启动受保护实例
+        run: |
+          nohup env PORT=3101 HOSTNAME=127.0.0.1 node .next/standalone/server.js > auth-server.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:3101/api > /dev/null 2>&1; then
+              echo "服务就绪（等待 ${i}s）"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "服务 60s 内未就绪，auth-server.log 尾部如下："
+          tail -n 50 auth-server.log
+          exit 1
+
+      - name: 访问控制测试
+        run: node scripts/api-auth-test.mjs http://127.0.0.1:3101 "$OMNI_ACCESS_PASSWORD"
+
+      - name: 上传服务日志（失败时）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auth-server-log
+          path: auth-server.log
           retention-days: 7

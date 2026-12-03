@@ -59,6 +59,7 @@ import { ctlBtn, Divider, STATUS_META } from './shared';
 import { WallSettings } from './use-wall-settings';
 import { LayoutPopover } from './top-bar-layout';
 import { FillMenu, PlaybackMenu, TitleMenu, WatermarkMenu } from './top-bar-menus';
+import { AuthBadge } from './auth-badge';
 
 export interface TopBarProps {
   headerRef: React.RefObject<HTMLElement | null>;
@@ -236,8 +237,9 @@ export function TopBar(props: TopBarProps) {
             <BookOpen className="h-[18px] w-[18px]" aria-hidden />
           </button>
 
-          {/* 第一行右上角：明暗主题（无框只有太阳/月亮） */}
+          {/* 第一行右上角：退出登录（仅启用访问密码时出现）+ 明暗主题 */}
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            <AuthBadge />
             <button
               type="button"
               onClick={onToggleTheme}

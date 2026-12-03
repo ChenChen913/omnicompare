@@ -6,17 +6,20 @@
 
 ## 1. 项目简介
 
-**OmniCompare（灵动对比）** 是一个**多内容并行对比工作台**（AI Output Comparison Tool）：把多个模型 / 工具对同一任务产出的内容——视频、HTML 页面——放进同一个矩阵中并行展示，用于视觉对比与评估。它不是视频网站，也不是文件管理器。
+**OmniCompare（灵动对比）** 是一个**多内容并行对比与人工评测工作台**（AI Output Comparison & Evaluation Workbench）：把多个模型 / 工具对同一任务产出的内容——视频、图片、HTML 页面——放进同一个矩阵中并行展示，并记录 Prompt、模型、耗时、成本与人工评分，用于视觉对比与结果评估。它不是视频网站，也不是文件管理器。
 
-项目由「视频墙 Video Wall」演进而来：前者的服务端持久化、矩阵布局、批量播放、上传链路全部继承，并在此基础上扩展出 HTML 内容类型、Studio/Focus 双模式、暗/亮双主题与多项目存储。适合把同一 Prompt 喂给多个模型后，将各自的视频产出或 HTML 页面放进矩阵里横向对比的场景。
+项目由「视频墙 Video Wall」演进而来：前者的服务端持久化、矩阵布局、批量播放、上传链路全部继承，并在此基础上扩展出图片/HTML 内容类型、Studio/Focus 双模式、暗/亮双主题、多项目存储、单用户访问控制与项目级备份迁移。适合把同一 Prompt 喂给多个模型后，将各自的视频、图片或 HTML 产出放进矩阵里横向对比并打分。
 
 核心能力一览：
 
-- **双类型内容**：视频（MP4 / MOV / WebM 等）+ 单文件自包含 HTML 页面（上传即运行），HTML 经 iframe sandbox + 服务端安全响应头双重隔离
+- **三类内容**：视频（MP4 / MOV / WebM 等）+ 图片（PNG/JPG/GIF/WebP/SVG/BMP/AVIF）+ HTML 页面（单文件或 zip 包），HTML/SVG 经 iframe sandbox + 服务端安全响应头双重隔离
 - **动态数量**：内容位数量 1–12 任意切换，单内容时自动满幅展示
 - **矩阵布局**：任意「行 × 列」组合（整除矩阵按近方形排序；质数数量自动提供「补空位」矩阵选项）
-- **批量导入**：点击空位上传、整页拖拽导入、一键多选导入；文件数超过当前位数时自动扩位并匹配矩阵
+- **批量导入**：点击空位上传、整页拖拽导入、一键多选、剪贴板粘贴图片；文件数超过当前位数时自动扩位并匹配矩阵
 - **批量播放控制**：全部播放 / 暂停 / 重新开始 / 循环 / 全局静音，只作用于视频内容
+- **人工评测**：每条内容可选记录 Prompt、模型/版本、生成时间、耗时、成本、1–5 星评分、优缺点、备注、标签；侧栏「评测汇总」按模型统计、标最佳、导出 CSV、按评分重排
+- **访问控制（可选）**：设置 `OMNI_ACCESS_PASSWORD` 后页面与全部写接口要求登录；不设置则保持零门槛本地使用
+- **备份与迁移**：单项目 ZIP 导出/导入、整实例备份/新增式恢复；导入校验结构、引用文件与路径，失败不落盘
 - **标题介绍**：标题框（通常填模型名）位置三选一——内容下方 / 内容上方标题行（编号 + 头像 + 标题，无框贴边与卡片背景融为一体，不遮内容）/ 内容顶部叠加，全局同步；字重 100-900 滑杆自由调节、字号上限 96px；自动增高、防抖保存（600ms），刷新不丢
 - **卡片图标**：内容上方标题带左侧可上传头像/图标（48~96px 随字号自适应，按原始宽高比完整显示不裁切；上传后零边框零底色，与卡片背景融为一体；PNG/JPG/WebP/SVG 等，≤5MB），点击替换或移除；图标依附内容条目持久化，替换内容不清除
 - **标题自动匹配模型图标**：标题里写了模型名（「DeepSeek V3.2」「小米 MiMo-V2.6」「大肥鱼」「Ｑｗｅｎ３」……）就自动把对应厂商图标填到标题左侧——内置 17 家厂商的图库与关键词表（含中文名、系列名、产品线、社区俗称），全角/空格/各式横杠/标点/emoji 干扰一律抹平；上传文件时标题为空且文件名里认得出模型，就把标题填成模型名（`Kimi飞机发动机.mp4` → `Kimi`），文件名里的其余文字不进标题；手动上传/手动移除的图标永不自动覆盖，菜单里可一键「根据标题自动匹配」重新识别
@@ -34,11 +37,13 @@
 | 样式 | Tailwind CSS v4 + shadcn/ui（Radix 封装） | 暗色主题；组件在 `src/components/ui/` |
 | 提示 | sonner（toast）+ 自定义 AlertDialog | toast 按通道固定 id 去重，位置 bottom-center |
 | 图标 | lucide-react | |
-| 存储 | **文件系统 + JSON 清单**（无数据库） | `data/projects/[id]/files/` 存内容文件，`data/projects/[id]/manifest.json` 存索引 |
+| 存储 | **文件系统 + JSON 清单**（无数据库） | `data/projects/[id]/files/` 存内容文件，`data/projects/[id]/manifest.json` 存索引；进程内项目锁，**仅支持单实例** |
+| 打包/解包 | fflate | zip 页面包解压、项目/实例备份的流式 ZIP 导出与导入 |
+| 校验 | 手写纯函数（`eval.ts` / `settings-schema.ts`） | 不引入 zod 等运行时校验库，保持依赖面最小 |
 | 包管理 | Bun（含 `bun.lock`） | npm/pnpm 亦可，但没有 lock 文件 |
 | 流媒体 | 原生 `<video>` + 自实现 HTTP Range 206 | 见 `src/app/api/files/[name]/route.ts` |
 
-> 注意：本项目**不使用数据库**（仓库内没有 `prisma/`，也没有 `.env`）。
+> 注意：本项目**不使用数据库**（仓库内没有 `prisma/`），运行时配置全部来自环境变量（见 5.4）。
 > Tailwind 走 CSS-first 配置：主题令牌与扫描源都在 `src/app/globals.css`
 > （`@theme inline` + `@source`），**没有 `tailwind.config.ts`** —— 别去改一个不存在的文件。
 
@@ -49,11 +54,14 @@ src/
 ├── app/
 │   ├── layout.tsx                # 根布局：字体、主题 Provider、全局 Toaster（bottom-center）
 │   ├── globals.css               # 主题令牌（@theme inline）、扫描源、no-scrollbar、滚动条槽位常驻
-│   ├── page.tsx                  # 首页，仅渲染 <VideoWall />
+│   ├── page.tsx                  # 首页：服务端鉴权门禁 + <VideoWall />
+│   ├── login/                    # 登录页（page.tsx 服务端重定向 + login-form.tsx 客户端表单）
 │   └── api/
-│       ├── route.ts              # GET /api 健康探针
+│       ├── route.ts              # GET /api 健康探针（公开）
+│       ├── auth/                 # login / logout / status（公开）
+│       ├── backup/               # GET 整实例备份；POST /backup/restore 恢复
 │       ├── videos/               # v1 视图（默认项目 / ?project=id）
-│       │   ├── route.ts          # GET 清单 / PATCH 标题与单卡比例 / DELETE 单个或全部
+│       │   ├── route.ts          # GET 清单 / PATCH 标题、单卡比例、评测 / DELETE 单个或全部
 │       │   ├── upload/route.ts   # POST 上传（FormData: file + slot）
 │       │   ├── layout/route.ts   # PATCH 数量与矩阵（缩减即删内容）
 │       │   ├── reorder/route.ts  # PATCH 拖拽排序
@@ -62,29 +70,44 @@ src/
 │       │   └── icon/auto/route.ts # POST 按标题重新匹配内置模型图标
 │       ├── projects/             # schema v2 接口（新 UI 与二次开发使用）
 │       │   ├── route.ts          # GET 列表 / POST 新建
+│       │   ├── import/route.ts   # POST 导入项目/实例备份（?dryRun=1 预览）
 │       │   └── [id]/
 │       │       ├── route.ts      # GET / PATCH（改名、状态）/ DELETE（默认项目受保护）
+│       │       ├── export/route.ts # GET 导出单项目 ZIP
 │       │       ├── layout/route.ts
 │       │       ├── settings/route.ts
 │       │       └── items/
 │       │           ├── route.ts          # GET 条目数组
 │       │           ├── upload/route.ts   # POST 上传条目（≤ SLOT_MAX 个）
 │       │           ├── reorder/route.ts  # PATCH 按 id 批量排序
-│       │           └── [itemId]/route.ts # PATCH / DELETE 单条目
+│       │           └── [itemId]/route.ts # PATCH（含 eval）/ DELETE 单条目
 │       ├── files/[name]/route.ts           # 内容文件流（Range 206；HTML/SVG 强制沙箱头）
 │       └── bundles/[name]/[[...path]]/route.ts # zip 包内资产（HTML/SVG 同样强制沙箱头）
 ├── components/
 │   ├── video/
-│   │   ├── video-wall.tsx        # 主组件：顶栏、网格、批量逻辑、多项目、全部 toast
-│   │   └── video-card.tsx        # 单格卡片：object-contain、拖拽上传、标题自动增高、iframe 沙箱
+│   │   ├── video-wall.tsx        # 主组件：顶栏、网格、批量逻辑、多项目、剪贴板粘贴、全部 toast
+│   │   ├── video-card.tsx        # 单格卡片：object-contain、拖拽上传、上传进度、评测徽标、iframe 沙箱
+│   │   └── wall/                 # 从主组件拆出的 UI 与域 hooks
+│   │       ├── top-bar.tsx       # 顶栏（品牌行 + 功能行 + 登录状态徽标）
+│   │       ├── sidebar.tsx       # 侧栏（项目卡/管理/导出/视图导航/评测汇总入口）
+│   │       ├── project-library.tsx # 库视图（项目网格 + 实例备份/导入）
+│   │       ├── eval-dialog.tsx   # 人工评测编辑弹窗
+│   │       ├── eval-summary-dialog.tsx # 评测汇总（按模型统计 / CSV / 按评分排序）
+│   │       ├── auth-badge.tsx    # 顶栏退出登录（仅启用鉴权时出现）
+│   │       ├── use-wall-settings.ts / use-projects.ts / use-autofit.ts
 │   └── ui/                       # shadcn/ui 基础组件（只保留实际用到的；其余用 CLI 按需再加）
 ├── hooks/                        # （当前为空：历史 toast 钩子已随死代码清理移除）
 └── lib/
     ├── types.ts                  # 前后端共享常量、类型与纯函数（SLOT_MAX、ASPECT_RATIOS、aspectCss…）
-    ├── project-store.ts          # schema v2 存储核心：多项目目录、迁移、项目锁、条目操作、zip 解包、文件解析
+    ├── auth.ts                   # 单用户访问控制：HMAC 会话、Cookie、登录限流、同源校验
+    ├── backup.ts                 # 项目/实例备份：流式 ZIP 导出、校验式导入、id 与文件名重映射
+    ├── backup-http.ts            # 导入请求适配：raw application/zip（首选）与 multipart
+    ├── eval.ts                   # 评测字段校验、归一化、合并
+    ├── api-error.ts              # 统一错误响应（含 MANIFEST_CORRUPT 映射）
+    ├── project-store.ts          # schema v2 存储核心：多项目目录、迁移、项目锁、原子写、zip 解包
     ├── video-store.ts            # v1 兼容门面：旧 /api/videos* 语义适配到默认项目（v2）
-    ├── v1-project-param.ts       # v1 路由的 ?project= 解析（400/404 语义）
-    ├── v2-project-param.ts       # v2 路由的 [id] 解析（与 v1 同语义，防幽灵项目）
+    ├── v1-project-param.ts       # v1 路由的 ?project= 解析（鉴权 + 400/404 语义）
+    ├── v2-project-param.ts       # v2 路由的 [id] 解析（鉴权 + 与 v1 同语义，防幽灵项目）
     ├── model-icon-rules.ts       # 模型图标识别规则：17 家厂商关键词表 + 归一化匹配 + 自动填充状态机
     ├── model-icon-store.ts       # 服务端：把 public/model-icons 的内置图复制进项目 files/ 并挂到条目
     └── utils.ts                  # cn() 工具
@@ -92,6 +115,10 @@ scripts/
 ├── run-with-log.mjs              # 跨平台「终端 + 日志文件」双写运行器（替代 Unix 的 tee）
 ├── copy-standalone.mjs           # 把 .next/static 与 public 拷进 standalone（替代 Unix 的 cp -r）
 ├── find-dead-code.mjs            # import 图可达性分析，列出不可达模块（死代码体检）
+├── api-regression-test.mjs       # 现行主回归套件（67 项，零依赖 node 直跑）
+├── api-backup-test.mjs           # 备份/恢复/数据一致性（41 项，零依赖）
+├── api-auth-test.mjs             # 访问控制对抗（25 项，零依赖）
+├── ui-smoke-test.mjs             # 本地 UI 冒烟（CDP 驱动 Edge/Chrome，10 项，不依赖 Playwright）
 ├── api-adversarial-test.sh       # v1 API 对抗测试（需 curl + jq + python3）
 ├── api-v2-smoke-test.sh          # v2 API 冒烟 + 对抗测试（需 curl + jq + python3）
 ├── backup-data.sh                # 数据备份（仅需 bash + tar + coreutils）
@@ -105,8 +132,9 @@ scripts/
 public/model-icons/               # 17 家厂商的模型图标（PNG，自动匹配的选择池；加新模型=加图+加规则）
 standalone.html                   # 免部署单页精简版（零依赖，与主应用互不依赖）
 data/                             # 运行时数据（gitignore，不入库）
-├── projects/[id]/manifest.json   # 项目清单（schema v2：items + layout + slotCount + settings）
+├── projects/[id]/manifest.json   # 项目清单（schema v2：items + layout + slotCount + settings + eval）
 ├── projects/[id]/files/          # 项目内容文件（uuid 命名；zip 包为 [uuid].html/ 目录）
+├── projects/.import-* / .backup-* # 导入/导出暂存目录（启动后定时清理）
 ├── manifest.v1.bak.json          # v1 清单迁移备份
 └── uploads.v1.bak/               # v1 上传目录迁移备份（文件已搬入项目 files/）
 ```
@@ -124,7 +152,10 @@ data/                             # 运行时数据（gitignore，不入库）
   "status": "active",
   "items": [
     { "id": "uuid", "kind": "video", "title": "示例视频 1", "order": 0, "aspectRatio": null,
-      "file": { "filename": "uuid.mp4", "originalName": "demo-01.mp4", "size": 104767, "mimeType": "video/mp4" } }
+      "file": { "filename": "uuid.mp4", "originalName": "demo-01.mp4", "size": 104767, "mimeType": "video/mp4" },
+      "eval": { "prompt": "一个红色方块", "model": "GPT-5", "modelVersion": "2026-05",
+                "generatedAt": "2026-12-03T10:00:00.000Z", "durationMs": 4200, "costUSD": 0.12,
+                "rating": 4, "pros": "构图干净", "cons": "细节少", "notes": "", "tags": ["html"] } }
   ],
   "layout": { "rows": 2, "cols": 3 },
   "slotCount": 6,
@@ -133,7 +164,9 @@ data/                             # 运行时数据（gitignore，不入库）
 ```
 
 - `items[].id`：全生命周期稳定锚点；`order` 决定矩阵位置，**恒为 0..n-1 紧凑无空洞**（任何增删后服务端重排）
-- `items[].kind`：`video | html`（MVP）；html 另有 `status` 加载状态字段；image/svg 等第二阶段预留
+- `items[].kind`：`video | image | html`；html 另有 `status` 加载状态字段，zip 包条目 `bundle: true`
+- `items[].eval`：**全部可选**的人工评测信息。`rating` 为 1–5 整数；`prompt/pros/cons/notes` 各 ≤2000 字；`tags` ≤8 个、每个 ≤24 字；`model/modelVersion` ≤100 字；`durationMs` 为非负整数；`costUSD` 为有限非负数；`generatedAt` 为 ISO 时间。旧清单没有该字段时按「未评测」处理，读写均兼容
+- 评测的三种写入语义（`Slot.eval`）：**undefined = 不修改**、**null = 清除**、**对象 = 合并写入**（`mergeEval` 只覆盖传入键，显式 `null` 值删键）。v1/v2 路由共用 `src/lib/eval.ts` 的 `parseEvalPatch` 做严格校验
 - `slotCount`：可见窗格数（v1 count 的沿用，1–12）；`layout` 可为显式行列或 `"auto"`（近方形）
 - `items[].icon / iconMode / iconPreset`：卡片图标三件套。`icon` 是文件元数据（缺省 = 未设置）；`iconMode` 记录来源——`auto`（系统按标题维护，标题换模型时跟着换）/ `manual`（用户手动上传，永不自动改）/ `off`（用户手动移除，改标题也不再自动填，允许没有 icon）；`iconPreset` 是当前自动图对应的模型 id（= `public/model-icons/[id].png` 的文件名）。三者随 v1 slot 视图透传，旧客户端可安全忽略
 - v1 兼容：`/api/videos*` 仍以 slot 位置语义工作（slot i ↔ order i），由 `video-store.ts` 门面适配；Step 5 起 slot 视图携带扩展字段 `kind`（'video' | 'html'）与 `html`（HTML 条目的文件元数据）；Step 6 起清单携带 `layoutMode`（'auto' | 'manual'）；Step 7 起 slot 携带单卡比例覆盖 `aspectRatio`、清单携带 `settings`（播放与展示设置），旧客户端可安全忽略
@@ -141,7 +174,8 @@ data/                             # 运行时数据（gitignore，不入库）
 
 ### 4.2 并发与一致性（重要不变量）
 
-1. **原子写**：清单写盘一律先写临时文件再 `rename`，杜绝半截 JSON（`project-store.ts: writeProject`）
+1. **原子写与损坏保护**：清单写盘一律先写临时文件（`<manifest>.tmp`）→ `fsync` → `rename`，再尽力 `fsync` 目录，杜绝半截 JSON（`project-store.ts: writeProject`）。失败路径会删掉临时文件；进程崩溃遗留的 `*.tmp` 由 `cleanupStaleFiles()` 在启动后定期清理（>1h）；导入/导出暂存目录 `.import-*` / `.backup-*` 过期（>24h）同样清理。
+   **清单损坏绝不静默降级**：`readProject` 只有 `ENOENT` 才回落到空白默认项目；JSON 解析失败或结构非法会抛 `ManifestCorruptError` 并**保留原文件**，API 返回 500 `{ code: "MANIFEST_CORRUPT", file }`，项目列表标记 `broken: true`。绝不能用「空项目」覆盖用户的损坏清单——那会把可人工修复的数据变成永久丢失。
 2. **进程内互斥锁（按项目维度）**：所有「读清单 → 改 → 写回」的临界区必须包在 `withProjectLock(projectId, fn)` 里（每项目一条 Promise 队列串行化），否则并发上传会互相覆盖（lost update）。v1 的 `withManifestLock()` 即默认项目锁。**新增改清单的 API 时必须同样包锁**。锁队列挂在 `globalThis` 上：Next dev 下模块会被重复求值（HMR、按路由独立打包），模块级 Map 会随实例重建而丢失、导致并发请求各自持锁
 3. **上传严格校验**：v1 `slot` 参数必须是匹配 `/^\d{1,2}$/` 的字符串后才转数字（防 `Number(null) === 0` 静默落位 0）；v1/v2 上传 kind 均由服务端按 MIME + 扩展名双判（视频或单文件 HTML，HTML 限 ≤10MB）
 4. **删条目必须删文件（集中式清理）**：v1 门面的 `writeManifest` 在写盘前对比新旧条目的文件引用差集，统一删除被移除/被替换的文件（含 v1 视图 `video=null` 看不见的 HTML 文件）；v2 删除条目先写清单再删文件。即使文件删除失败也不产生死链
@@ -155,6 +189,11 @@ data/                             # 运行时数据（gitignore，不入库）
 10. **清单先落盘、文件后删除**：所有写路径统一这个顺序。先删文件再写清单，一旦写清单失败就会留下引用已删文件的死链卡片。
 11. **zip 必须流式解压**：见 4.5。
 12. **JSON 响应显式声明 charset**：`Content-Type: application/json; charset=utf-8`，避免客户端按本地编码猜测导致中文乱码。
+13. **鉴权在服务端统一入口**：所有业务路由先经过 `resolveProjectParam`（v1）或 `resolveProjectId(id, req)`（v2），二者内部调用 `requireAuth(req)`；新增业务路由**禁止**直接读文件而绕过这两个解析器。`/api`、`/api/auth/*`、`/api/files/*`、`/api/bundles/*` 是仅有的公开端点（后两者为随机 UUID 能力 URL，HTML 沙箱子资源与视频 Range 需要）。写请求还校验同源 `Origin`（跨站 403）
+14. **导入只新增、不覆盖**：`importBackup` 为每个导入项目生成新 id，并为所有文件重新生成 UUID 文件名（保留扩展名）；重名项目追加「（导入）」。任何校验失败在落地前整体中止，不产生半个项目
+15. **导入/导出的 ZIP 逐条过路径白名单**：只允许 `backup.json` 或 `projects/` 前缀，逐段拒绝 `..`、绝对路径、盘符、空字节与 Windows 保留设备名；重复路径、超限条目（数量/单文件/总量）直接拒绝
+16. **评测字段只走 `eval.ts`**：`parseEvalPatch` 做严格校验，`normalizeEval` 做宽容归一化；不要在路由里手写字段判断，也不要让旧清单因缺失字段而报错
+17. **备份格式有版本号**：ZIP 内 `backup.json` 的 `format/version` 必须校验；未来不兼容变更要提升 `version` 并提供迁移，而不是悄悄改结构
 
 ### 4.3 播放与同步
 
@@ -192,6 +231,25 @@ data/                             # 运行时数据（gitignore，不入库）
 - **状态机**（`decideAutoIcon`）：无图 + 命中 → 填；`auto` 图 + 标题换了另一家 → 换图（旧图由 `writeManifest` 集中清理）；`manual` / `off` → 永不自动改；老数据有图但无 `iconMode` → 视为手动，保守不动。菜单「根据标题自动匹配」是显式动作，可覆盖 manual/off
 - **触发点**：`PATCH /api/videos` 写标题后、`POST /api/videos/upload` 按文件名填标题后；都在 `withManifestLock` 内，新图标先落盘、写清单失败即删，不留孤儿
 - **文件名 → 标题只取模型名**：`modelTitleFromFileName` 先剥扩展名再识别，命中就返回 `label`（`Kimi飞机发动机.mp4` → `Kimi`、`小米的MiMo飞机发动机.mov` → `小米 MiMo`）；认不出模型就保持空标题。**绝不把整串文件名塞进标题**——标题只该写模型名，作品名由用户自己写
+
+### 4.7 访问控制（单用户，可选）
+
+- **开关**：`OMNI_ACCESS_PASSWORD` 非空即启用；为空时所有鉴权代码短路，行为与旧版本完全一致（本地开发零门槛）
+- **会话**：`v1.<iat>.<HMAC-SHA256>`，密钥 = `sha256("omnicompare-session-v1:" + (OMNI_SESSION_SECRET || "password:" + 密码))`。改密码即让全部旧会话失效；`OMNI_SESSION_DAYS`（1–365，默认 30）控制有效期
+- **Cookie**：`HttpOnly; SameSite=Lax; Path=/`，HTTPS 下加 `Secure`；不做 refresh 滑动续期
+- **服务端强制**：`requireAuth(req)` 被 `resolveProjectParam` / `resolveProjectId` 调用，覆盖全部业务路由；首页 `src/app/page.tsx` 是 async server component，未登录直接 `redirect('/login?next=…')`（`next` 只接受站内路径）
+- **公开端点**：`/api`（健康）、`/api/auth/*`、`/api/files/*`、`/api/bundles/*`。后两者是 UUID 能力 URL：HTML 沙箱 iframe 内的子资源请求不会带 Cookie，视频 Range 也走同一路由；因此**不能**把它们改成鉴权，否则 HTML/视频功能整体失效
+- **登录限流**：进程内 Map，按 IP（`x-forwarded-for` 首段）10 分钟 8 次，超限 429；多实例部署时各实例独立计数
+- **CSRF 纵深**：写请求额外校验 `Origin`，跨站直接 403；`SameSite=Lax` 是第一道防线
+- **未做**：多用户、角色、按项目 ACL、OAuth、登出黑名单。这是单用户自托管工具的明确边界
+
+### 4.8 备份格式与导入（v1）
+
+- **结构**：ZIP 与 `data/` 同构——`backup.json`（`format: "omnicompare-backup"`、`version: 1`、`kind: project|instance`、`exportedAt`、`projects[]`、`missing[]`）、`projects/<原id>/manifest.json`、`projects/<原id>/files/<filename>`（bundle 目录递归展开）
+- **导出**：fflate `Zip` + `ZipPassThrough` 流式写入 `data/projects/.backup-<uuid>/archive.zip`，响应结束后删除；不把整包读进内存
+- **导入**：`Unzip` 流式解压到 `projects/.import-<uuid>`；逐条 `sanitizeZipEntryPath`，只允许 `backup.json` 或 `projects/` 前缀；限额 `MAX_IMPORT_FILES=20000`、单条 `MAX_IMPORT_ENTRY=512MB`、总量 `2 × OMNI_IMPORT_MAX_BYTES`；校验每个引用文件存在、单文件 ≤200MB、bundle 必须含 `index.html`
+- **落地**：项目 id 与全部文件名重新生成 UUID，写清单后整体 `rename`；**永不覆盖已有项目**，重名追加「（导入）」；`?dryRun=1` 只返回预览不落盘
+- **为什么不用 fflate 的同步 API**：4GB 级备份会直接把进程内存打满；流式是硬约束
 
 ## 5. 运行指南
 
@@ -234,7 +292,7 @@ bun run typecheck    # tsc --noEmit
 bun run lint         # eslint .
 ```
 
-构建产物已通过完整验证：**18 个路由**正确生成、standalone 启动后首页/清单 API 与静态资源均正常、`tsc --noEmit` 与 eslint 零错误（CI 中每次提交都会复验，见 `.github/workflows/ci.yml`）。
+构建产物已通过完整验证：全部路由正确生成、standalone 启动后首页/清单 API 与静态资源均正常、`tsc --noEmit` 与 eslint 零错误（CI 中每次提交都会复验，见 `.github/workflows/ci.yml`）。
 
 ### 5.4 Docker 部署（推荐生产方式）
 
@@ -246,9 +304,11 @@ docker compose logs -f           # 查看日志
 ```
 
 - **多阶段构建**（`Dockerfile`）：bun 安装依赖 → bun 构建 → node:24-slim 运行 standalone 产物，镜像内不含源码与依赖
-- **数据持久化**（`docker-compose.yml`）：宿主机 `./data` 挂载到容器 `/app/data`，上传的视频/HTML 与清单全部落在这里——**升级镜像不丢数据，删除容器不丢数据**
-- 健康检查：容器内每 30s 探测 `/api/videos`，异常自动重启
-- 反向代理建议：生产环境建议在前面加一层 Nginx/Caddy 做 HTTPS 与 gzip（上传大文件注意调大 `client_max_body_size`，本项目上限 200MB）
+- **数据持久化**（`docker-compose.yml`）：宿主机 `./data` 挂载到容器 `/app/data`，上传的视频/图片/HTML 与清单全部落在这里——**升级镜像不丢数据，删除容器不丢数据**
+- **健康检查**：容器内每 30s 探测 `/api`（公开只读端点）；**不要**改回 `/api/videos`，启用密码后它会返回 401，容器会被误判为 unhealthy
+- **鉴权与配置**：`docker-compose.yml` 透传 `OMNI_ACCESS_PASSWORD`、`OMNI_SESSION_SECRET`、`OMNI_SESSION_DAYS`、`OMNI_DATA_DIR`、`OMNI_IMPORT_MAX_BYTES`；完整示例见 `.env.example`
+- **单实例限制**：数据卷只能挂给一个容器；不要 `docker compose up --scale`，也不要让两个进程共享 `./data`
+- 反向代理建议：生产环境建议在前面加一层 Nginx/Caddy 做 HTTPS 与 gzip（上传大文件注意调大 `client_max_body_size`，至少 200MB；备份导入要 ≥ `OMNI_IMPORT_MAX_BYTES`）
 
 ### 5.5 数据备份与恢复
 
@@ -263,6 +323,17 @@ DEST=/var/backups bash scripts/backup-data.sh
   `data/uploads.v1.bak/` 也会一并打包 —— "升级前先备份一次"恰恰是最需要它们的时刻
 - 恢复：`tar -xzf <备份包> -C data/`（解出 `projects/` 等目录）后重启服务
 - 建议用 crontab 每日定时备份：`0 3 * * * cd /path/to/omnicompare && KEEP=14 bash scripts/backup-data.sh`
+
+**应用内备份（推荐日常使用）**：
+
+| 粒度 | 入口 | 行为 |
+|---|---|---|
+| 单项目导出 | 侧栏「管理 → 导出项目 ZIP」→ `GET /api/projects/[id]/export` | 打包清单 + 全部引用文件（含图标、BGM、bundle） |
+| 单项目/整实例导入 | 「库 → 导入备份」→ `POST /api/projects/import` | 校验后新增项目，id 与文件名全部重映射，不覆盖 |
+| 整实例备份 | 「库 → 整实例备份」→ `GET /api/backup` | 非项目文件（如 `manifest.v1.bak.json`）记入 `missing[]` 并在响应头提示，不静默丢失 |
+| 整实例恢复 | `POST /api/backup/restore` | 与导入同一套逻辑，只新增；恢复后需手动清理旧项目 |
+
+导入失败不会改动现有数据：所有校验在临时目录完成，只有全部通过才 `rename` 落地。
 
 ### 5.6 修改端口
 
@@ -298,11 +369,32 @@ DEST=/var/backups bash scripts/backup-data.sh
 7. **使用须知**：顶栏项目切换器右侧的书本按钮可随时查看完整使用说明（弹窗形式，点空白处 / Esc / 关闭按钮均可关）
 8. **删除**：卡片右下角垃圾桶删除单个；导航栏垃圾桶清空全部（需确认，不可恢复）
 9. **缩减位数**：若被移除区间里有内容，会弹确认框告知删除数量，确认后文件同步删除
+10. **记评测**：点卡片信息行的星标按钮（有评分时显示琥珀色数字），填 Prompt / 模型 / 版本 / 生成时间 / 耗时 / 成本 / 1–5 星 / 优缺点 / 备注 / 标签；未填写的卡片保持原样。侧栏「评测汇总」按模型统计平均分、平均耗时与总成本，标出最佳结果，可导出 CSV 或按评分重排矩阵
+11. **备份与迁移**：侧栏「管理 → 导出项目 ZIP」导出单个项目；「库」视图可下载整实例备份或导入备份。导入只新增项目，失败不会破坏现有数据
 
 ## 7. API 参考
 
-所有接口返回 JSON；错误统一 `{ "error": string }` + 4xx。响应均带 `Cache-Control: no-store` 与
-`Content-Type: application/json; charset=utf-8`（显式声明编码，避免客户端按本地编码猜测）。
+所有接口返回 JSON；错误统一 `{ "error": string }` + 4xx，损坏清单额外 `{ "code": "MANIFEST_CORRUPT", "file": string }`（500）。响应均带
+`Cache-Control: no-store` 与 `Content-Type: application/json; charset=utf-8`（显式声明编码，避免客户端按本地编码猜测）。
+
+**鉴权**：启用 `OMNI_ACCESS_PASSWORD` 后，除 `/api`、`/api/auth/*`、`/api/files/*`、`/api/bundles/*` 外的所有路由都要求有效会话，否则 401（`Cache-Control: no-store`）；登录失败 401，限流 429，跨站写请求 403。下表的「鉴权」列省略，默认全部需要。
+
+**鉴权端点（公开）：**
+
+| 方法与路径 | 参数 | 成功返回 | 失败 |
+|---|---|---|---|
+| `GET /api/auth/status` | — | `{ enabled, authenticated }` | — |
+| `POST /api/auth/login` | JSON：`{ password }` | 204 + `Set-Cookie` | 400 缺参 / 401 密码错误 / 429 限流 / 403 跨站 |
+| `POST /api/auth/logout` | — | 204 + 过期 Cookie | 403 跨站 |
+
+**备份端点：**
+
+| 方法与路径 | 参数 | 成功返回 | 失败 |
+|---|---|---|---|
+| `GET /api/backup` | — | `application/zip` 附件（整实例） | 500 数据目录不可读 |
+| `POST /api/backup/restore` | `application/zip` 原始 body（或 multipart `file`） | `{ imported: [{ oldId, newId, name }], missing }` | 400 非法包/限额/路径穿越 |
+| `GET /api/projects/[id]/export` | — | `application/zip` 附件（单项目） | 400 / 404 / 500 |
+| `POST /api/projects/import` | 同 restore；`?dryRun=1` 预览 | 预览：`{ kind, projects: [...], missing }`；正式：同 restore | 400 / 413 / 500 |
 
 **多项目（Step 8）**：以下 v1 端点均支持可选查询参数 `?project=<项目id>`（缺省 = 默认项目，旧客户端零改动兼容）；指定不存在的项目返回 404，非法 id 返回 400。
 
@@ -310,7 +402,7 @@ DEST=/var/backups bash scripts/backup-data.sh
 |---|---|---|---|
 | `GET /api/videos` | — | 完整 Manifest | — |
 | `POST /api/videos/upload` | FormData：`file`（视频 ≤200MB / 单文件 HTML ≤10MB / 图片 ≤20MB（PNG/JPG/GIF/WebP/SVG/BMP/AVIF）/ zip 包 ≤50MB，kind 服务端双判；zip 解压为 bundle 型 HTML 条目）、`slot`（0-based 数字字符串）；标题为空且文件名里认得出模型时，把标题填成模型名（其余文字不进标题）并按标题匹配图标 | 更新后的 Manifest（slots 带扩展字段 kind/html/image/bundle/icon/iconMode/iconPreset）；被替换条目的旧文件/旧包目录同步删除 | 400 缺参/类型/大小/位置非法/包校验失败 |
-| `PATCH /api/videos` | JSON：`{ slot, title?, aspectRatio? }`（至少一项），标题 trim 后截断到 100 字；aspectRatio 为单卡比例覆盖（'16:9'/'9:16'/'1:1'/'original'/'custom' 或 null=恢复跟随全局，蓝图 §13）；写标题后会按标题自动填充/切换模型图标（manual/off 不动） | 更新后的 Manifest（含 icon/iconMode/iconPreset） | 400 |
+| `PATCH /api/videos` | JSON：`{ slot, title?, aspectRatio?, eval? }`（至少一项），标题 trim 后截断到 100 字；aspectRatio 为单卡比例覆盖（'16:9'/'9:16'/'1:1'/'original'/'custom' 或 null=恢复跟随全局，蓝图 §13）；`eval` 为 `undefined` 不改、`null` 清除、对象合并（字段校验见 `src/lib/eval.ts`，且该槽位必须有内容）；写标题后会按标题自动填充/切换模型图标（manual/off 不动） | 更新后的 Manifest（含 icon/iconMode/iconPreset/eval） | 400 |
 | `DELETE /api/videos?slot=i` | 删除位置 i 的视频 | 更新后的 Manifest | 400/404 |
 | `DELETE /api/videos?all=1` | 清空全部视频与标题，**保留**当前数量与矩阵 | 更新后的 Manifest | 400 |
 | `PATCH /api/videos/layout` | JSON：`{ count(1-12), rows, cols }`，须满足 `rows*cols >= count`；缩减时删除被移除区间的文件 | 更新后的 Manifest | 400 非法参数/矩阵放不下 |
@@ -328,71 +420,100 @@ DEST=/var/backups bash scripts/backup-data.sh
 
 | 方法与路径 | 参数 | 成功返回 | 失败 |
 |---|---|---|---|
-| `GET /api/projects` | — | 项目数组 | — |
+| `GET /api/projects` | — | 项目数组；单个项目清单损坏时该项带 `broken: true` 且名称追加「（清单损坏）」，不影响其余项目 | — |
 | `POST /api/projects` | JSON：`{ name? }` | 201 + 新项目（uuid id） | 400 |
 | `GET /api/projects/[id]` | — | 项目全量（含 items） | 400 非法 id / 404 不存在 |
 | `PATCH /api/projects/[id]` | JSON：`{ name?, status? }`，status ∈ active/draft/archived | 更新后的项目 | 400 / 404 |
 | `DELETE /api/projects/[id]` | — | `{ ok: true }`；默认项目受保护 | 403 删默认项目 / 404 不存在 |
 | `GET /api/projects/[id]/items` | — | 条目数组（order 紧凑） | 400 / 404 |
 | `POST /api/projects/[id]/items/upload` | FormData：`file`（视频 ≤200MB / HTML ≤10MB / 图片 ≤20MB / zip ≤50MB，kind 服务端判定）、`order?`（插入位置，缺省追加）、`title?` | 201 + `{ item, items }`；`slotCount` 随条目数上调 | 400 类型/大小/缺参/包校验失败/**条目数已达 SLOT_MAX** / 404 |
-| `PATCH /api/projects/[id]/items/[itemId]` | JSON：`{ title?, aspectRatio?(枚举或 null), order? }` | `{ item, items }` | 400/404 |
+| `PATCH /api/projects/[id]/items/[itemId]` | JSON：`{ title?, aspectRatio?(枚举或 null), order?, eval? }`（eval 语义同 v1：undefined 不改 / null 清 / 对象合并） | `{ item, items }` | 400/404 |
 | `DELETE /api/projects/[id]/items/[itemId]` | — | `{ items }`（其余条目紧凑重排，文件同步删除） | 404 |
 | `PATCH /api/projects/[id]/layout` | JSON：`{ mode: 'auto' }` 或 `{ rows, cols }`（容量 ≥ max(slotCount, 条目数)） | 更新后的项目 | 400 / 404 |
 | `PATCH /api/projects/[id]/settings` | JSON：`{ aspectRatio?, customRatio?(null 清除，宽高需为 0-10000 的有限正数), showTitles?, showInfo?, loop?, muted?, playbackRate?(0.5/1/1.25/1.5/2), letterboxFill?(base/blur) }` | 更新后的项目 | 400 / 404 |
 
 ## 8. 数据持久化与备份
 
-- 全部状态就在 `data/` 一个目录里：**备份 = 复制 `data/`**；迁移 = 复制后重启
-- `data/` 已在 `.gitignore` 中，**永远不要提交用户视频到 git**
+- 全部状态在 `data/`（可用 `OMNI_DATA_DIR` 改路径）：
+  - `data/projects/<id>/manifest.json` + `data/projects/<id>/files/**` 是唯一数据源
+  - `data/projects/.import-*` / `.backup-*` 是导入/导出暂存目录，过期自动清理
+  - `data/manifest.v1.bak.json`、`data/uploads.v1.bak/` 是 v1 迁移备份，确认后可删
+- `data/` 已在 `.gitignore` 中，**永远不要提交用户内容到 git**
+- **备份粒度**：单项目导出（`GET /api/projects/[id]/export`）用于迁移/分享；整实例备份（`GET /api/backup`）用于灾备；`data/` 目录冷备用于整机迁移。恢复统一走「只新增」的导入，**不存在覆盖式恢复**，所以恢复后要手动删旧项目
+- **一致性**：清单写入是 临时文件 → fsync → rename → 目录 fsync；读取只对 `ENOENT` 兜底，损坏清单会报错并保留原文件（见 4.2）
+- **单实例约束**：进程内项目锁只在单进程内有效；不要把同一个 `data/` 挂给多个容器/进程。需要多实例时先替换存储层，而不是加副本
+- **旧数据迁移**：本次评测字段是可选新增，旧清单无需迁移；备份格式从无到 v1，旧数据可直接导出为 v1，导入时按当前 schema 校验
 - 重置演示数据：`DELETE /api/videos?all=1` 后重新上传即可（数量与矩阵会保留）
 
 ## 9. 测试
 
+### 9.1 现行主套件（CI 覆盖）
+
 ```bash
-# 1) 生成测试视频（需 ffmpeg，任意几个几秒的小视频即可）
-mkdir -p scripts/test-videos
-ffmpeg -y -f lavfi -i testsrc2=size=640x360:rate=24:duration=3 -pix_fmt yuv420p scripts/test-videos/v01.mp4
-# …按需生成更多不同分辨率/时长的视频（v01~v12，可用 scripts/gen-test-videos.sh）
+# 构建并启动一个隔离实例（示例）
+OMNI_DATA_DIR=/tmp/omni-test npm run build
+OMNI_DATA_DIR=/tmp/omni-test PORT=3100 node .next/standalone/server.js
 
-# 2) 启动开发服务器后运行对抗测试（需 curl + jq + python3；缺 jq 会直接失败）
-bash scripts/api-adversarial-test.sh   # v1 兼容层 160 项（含 §20 图片/§21 zip 包专项）
-bash scripts/api-v2-smoke-test.sh      # v2 API 38 项（会在 default 外新建临时项目并自动清理）
+# 回归（67 项）：CRUD/上传/Range/排序/布局/设置/评测字段/项目导出导入
+node scripts/api-regression-test.mjs http://127.0.0.1:3100
 
-# 3) 静态体检（任一失败即需修复）
-bun run typecheck                      # tsc --noEmit
-bun run lint                           # eslint .
-bun run test:icons                     # 模型图标识别 + 文件名只取模型名（153 项，零依赖，node 直跑）
-bun run scripts/find-dead-code.mjs     # import 图可达性，列出死代码
+# 备份与数据一致性（41 项）：导出→导入还原、路径穿越拒绝、非法 zip、清单损坏保护、实例备份/恢复
+OMNI_DATA_DIR=/tmp/omni-test node scripts/api-backup-test.mjs http://127.0.0.1:3100
 
-# 4) 浏览器端到端（需 agent-browser；会自带临时 dev server，跑完自动收尾、
-#    布局/设置断言后自动还原项目状态；dev 冷编译竞态已有就绪轮询防线，
-#    偶发首轮假失败重跑即可）
-bash scripts/e2e-above-bar.sh          # above 标题带 31 项（结构/贴边融合/头像上传/字重）
-bash scripts/e2e-focus-fill.sh         # 专注模式全面适配 78 项（1-12 数量矩阵、9:16/1:1 比例、1920/2560/1366/矮窗视口、按钮区避让、resize 回涨、studio 不泄漏；自建临时项目与素材，跑完自动清理）
+# 访问控制（25 项）：未登录 401/3xx、Cookie 属性、错误密码、跨站 Origin、限流、登出
+OMNI_ACCESS_PASSWORD=test-pass-12345 OMNI_DATA_DIR=/tmp/omni-auth PORT=3101 node .next/standalone/server.js
+node scripts/api-auth-test.mjs http://127.0.0.1:3101 test-pass-12345
+
+# 本地 UI 冒烟（10 项，需本机 Edge/Chrome，CI 不跑）
+node scripts/ui-smoke-test.mjs http://127.0.0.1:3100
 ```
 
-测试覆盖：v1 清单结构、布局非法参数 9 组、标题非法 7 组 + 截断、上传对抗 6 组、替换删旧文件、3 路并发一致性、缩减删文件、Range 206/416、路径穿越防护、清空无残留、排序专项（§19）；图片专项（§20）：kind 判别/SVG MIME/超大与非法类型拒收/服务响应头（immutable 与 CSP 沙箱）/替换清理；zip 包专项（§21）：bundle 标志/缺入口/zip-slip/白名单外扩展拒收/入口与深层资产服务/包内穿越 404/标志往返/包目录清理；v2 项目 CRUD、多类型上传与 kind 判别、HTML 安全响应头（CSP sandbox/nosniff/no-store）、条目排序/删除紧凑重排、布局 auto/显式、设置逐字段校验（含 letterboxFill）、默认项目删除保护。每项二元判定（通过/失败），末尾汇总。
+CI 三个 job：`quality`（typecheck + lint + build）、`regression`（隔离数据目录跑回归 + 备份）、`security`（带密码启动 standalone 跑鉴权）。
 
-图标专项（`scripts/test-model-icons.mjs`，153 项）：17 家厂商关键词（含中文名、系列名、产品线、社区俗称）、全角/空格/各式横杠/标点/emoji 干扰、短别名误判防护（metadata / sparkling / want / step30）、最长别名优先规则、自动填充状态机（auto / manual / off / 老数据）、文件名只取模型名当标题（`Kimi飞机发动机.mp4` → `Kimi`，认不出则保持空标题）。
+### 9.2 历史套件（仍可用，需额外依赖）
 
-> 注意：这两个脚本是**二元判定**，不覆盖下面这些 2026-09 修复项的行为，改动相关代码时需要手工回归
-> （或用本仓库同款手法写 PowerShell/Node 版断言）：
-> 包内 `.svg` 沙箱头、迁移不被 v2 写路径绕过、不存在的项目返回 404、zip 越限时的内存上界、
-> v2 条目数上限与 `slotCount` 联动、v1 写路径保留视图外条目。
+```bash
+# 1) 生成测试视频（需 ffmpeg）
+mkdir -p scripts/test-videos
+ffmpeg -y -f lavfi -i testsrc2=size=640x360:rate=24:duration=3 -pix_fmt yuv420p scripts/test-videos/v01.mp4
+
+# 2) v1/v2 对抗测试（需 curl + jq + python3；缺 jq 会直接失败）
+bash scripts/api-adversarial-test.sh   # v1 兼容层 160 项（含 §20 图片/§21 zip 包专项）
+bash scripts/api-v2-smoke-test.sh      # v2 API 38 项
+
+# 3) 静态体检
+bun run typecheck && bun run lint
+bun run test:icons                     # 模型图标识别 + 文件名只取模型名（153 项，零依赖）
+bun run scripts/find-dead-code.mjs     # import 图可达性，列出死代码
+
+# 4) 浏览器端到端（需 agent-browser；自带临时 dev server，跑完自动收尾）
+bash scripts/e2e-above-bar.sh          # above 标题带 31 项
+bash scripts/e2e-focus-fill.sh         # 专注模式全面适配 78 项
+```
+
+测试覆盖（现行 + 历史）：v1 清单结构、布局非法参数、标题非法与截断、上传对抗、替换删旧文件、3 路并发一致性、缩减删文件、Range 206/416、路径穿越防护、清空无残留、排序专项；图片专项（kind 判别 / SVG MIME / 超大与非法类型拒收 / 响应头 / 替换清理）；zip 包专项（bundle 标志 / 缺入口 / zip-slip / 白名单 / 深层资产 / 包目录清理）；v2 项目 CRUD、多类型上传、HTML 安全响应头、条目排序与紧凑重排、布局、设置逐字段校验、默认项目删除保护。
+
+新增覆盖：评测字段（合法/非法/清除/旧项目兼容）、v1 与 v2 的 eval 写入、项目导出→导入的 id/文件名重映射与内容还原、路径穿越与重复路径拒绝、超大条目与条目数限额、损坏清单不被覆盖且列表标记 `broken`、临时文件清理、鉴权 401/403/429、Cookie 属性、跨站写请求、登出、UI 评测弹窗与移动端无横向溢出。
+
+> 注意：历史脚本是**二元判定**，不覆盖 2026-09 的若干修复项（包内 `.svg` 沙箱头、迁移不被 v2 写路径绕过、不存在项目 404、zip 越限内存上界、v2 条目上限联动、v1 保留视图外条目）。这些行为现由主回归/备份/鉴权套件部分覆盖，改动相关代码时仍需针对性回归。
 
 ## 10. 注意事项与已知限制
 
-1. **无鉴权，勿裸奔公网**：所有 API 没有任何认证，任何人可上传/删除。公网部署请务必在反向代理层加 Basic Auth、IP 白名单或改造成登录制。`public/robots.txt` 因此默认 `Disallow: /`（无鉴权站点不应被搜索引擎收录）
-2. **互斥锁仅单进程有效**：`withProjectLock` 是进程内 Promise 队列。多实例/多机部署会破坏一致性，需改为文件锁、Redis 锁或数据库
-3. **浏览器自动播放策略**：非静音的自动播放会被拦截，因此默认静音；起播动作都在用户点击之后发生
-4. **上限一览**：`MAX_FILE_SIZE`(视频 200MB)、`MAX_IMAGE_SIZE`(20MB)、`MAX_BUNDLE_SIZE`(zip 50MB)、`MAX_BUNDLE_UNCOMPRESSED`(解压后 120MB)、`MAX_BUNDLE_FILES`(300)、`SLOT_MAX`(12) 均定义在 `src/lib/types.ts`，调整后前后端自动生效；更多位数在大屏下才有意义，移动端建议 ≤ 8。
+1. **访问控制是单用户密码，不是多租户**：设置 `OMNI_ACCESS_PASSWORD` 后页面与业务 API 都要求登录（服务端校验），但登录后拥有全部数据权限；没有用户、角色、按项目 ACL。公网部署必须设密码，并建议在前面再加 HTTPS 与 IP 白名单/限速。`public/robots.txt` 默认 `Disallow: /`
+2. **内容直链不鉴权**：`/api/files/*` 与 `/api/bundles/*` 是随机 UUID 的能力 URL（HTML 沙箱 iframe 子资源不带 Cookie、视频 Range 也走这里），不要公开分享；文件名可枚举性依赖 UUID，不是权限系统
+3. **登出是无状态清 Cookie**：已复制的 Cookie 在有效期内仍有效；怀疑泄露请改密码（改密码会让全部会话失效）
+4. **互斥锁仅单进程有效**：`withProjectLock` 是进程内 Promise 队列。多实例/多机部署会破坏一致性，需改为文件锁、Redis 锁或数据库；**本项目明确只支持单实例**
+5. **浏览器自动播放策略**：非静音的自动播放会被拦截，因此默认静音；起播动作都在用户点击之后发生
+6. **上限一览**：`MAX_FILE_SIZE`(视频 200MB)、`MAX_IMAGE_SIZE`(20MB)、`MAX_BUNDLE_SIZE`(zip 50MB)、`MAX_BUNDLE_UNCOMPRESSED`(解压后 120MB)、`MAX_BUNDLE_FILES`(300)、`SLOT_MAX`(12) 均定义在 `src/lib/types.ts`，调整后前后端自动生效；更多位数在大屏下才有意义，移动端建议 ≤ 8。
    `SLOT_MAX` 同时是**条目数上限**：v1 的"内容位"与 v2 的"条目"是同一个 12 的约束，两端点行为必须一致
-5. **上传未做秒传/断点续传**：FormData 整包上传，超大视频受服务器 body 限制约束（Next 默认无限制，反代可能有限制，如 nginx `client_max_body_size`）
-6. **标题 100 字**：前后端双重限制，超出截断
-7. **zip 包约束**：须含根级 `index.html`；资产扩展名白名单（web 常用格式，见 `BUNDLE_ASSET_EXTS`）；解压后总量 ≤120MB、文件数 ≤300；路径段不得为 `..`、绝对路径、盘符或 Windows 保留设备名（CON/PRN/AUX/NUL/COM1-9/LPT1-9）；页面内引用请用相对路径（绝对路径 `/x` 会落到主站而非包内）
-8. **zip 采用流式解压**：边解压边累计，越限立即中止，内存占用上界就是 120MB 限额本身。**不要改回 `unzipSync` 一次性解压再校验** —— 那样 300KB 的 zip 炸弹就能让进程 RSS 暴涨数百 MB，而上限允许的 50MB 包理论上可申请数十 GB
-9. **`components/ui/` 只保留实际用到的组件**：其余 43 个 shadcn 组件已作为死代码删除（约 4.9k 行）。需要新的直接 `npx shadcn@latest add <组件名>`（`components.json` 已配好；其 `tailwind.config` 为空是 Tailwind v4 的正常形态）。用 `bun run scripts/find-dead-code.mjs` 可随时复检可达性
-10. **测试资产不入库**：`scripts/test-videos/`、`scripts/shots/` 已 gitignore，需要时按第 9 节自行生成
+7. **评测上限**：`EVAL_TEXT_MAX`(2000 字)、`EVAL_TAGS_MAX`(8)、`EVAL_TAG_MAX`(24)、模型/版本 100 字；无评分的内容不显示星标数字，旧项目不受影响
+8. **导入上限**：`MAX_IMPORT_FILES`(20000)、`MAX_IMPORT_ENTRY`(512MB)、总量 2×`OMNI_IMPORT_MAX_BYTES`(默认 8GB)；单文件仍受 200MB 限制
+9. **上传未做秒传/断点续传**：FormData 整包上传，超大视频受服务器 body 限制约束（Next 默认无限制，反代可能有限制，如 nginx `client_max_body_size`）
+10. **标题 100 字**：前后端双重限制，超出截断
+11. **zip 包约束**：须含根级 `index.html`；资产扩展名白名单（web 常用格式，见 `BUNDLE_ASSET_EXTS`）；解压后总量 ≤120MB、文件数 ≤300；路径段不得为 `..`、绝对路径、盘符或 Windows 保留设备名（CON/PRN/AUX/NUL/COM1-9/LPT1-9）；页面内引用请用相对路径（绝对路径 `/x` 会落到主站而非包内）
+12. **zip 采用流式解压**：边解压边累计，越限立即中止，内存占用上界就是 120MB 限额本身。**不要改回 `unzipSync` 一次性解压再校验** —— 那样 300KB 的 zip 炸弹就能让进程 RSS 暴涨数百 MB，而上限允许的 50MB 包理论上可申请数十 GB
+13. **`components/ui/` 只保留实际用到的组件**：其余 43 个 shadcn 组件已作为死代码删除（约 4.9k 行）。需要新的直接 `npx shadcn@latest add <组件名>`（`components.json` 已配好；其 `tailwind.config` 为空是 Tailwind v4 的正常形态）。用 `bun run scripts/find-dead-code.mjs` 可随时复检可达性
+14. **测试资产不入库**：`scripts/test-videos/`、`scripts/shots/` 已 gitignore，需要时按第 9 节自行生成
 
 ## 11. 给 AI 编码助手的快速上下文
 
@@ -401,7 +522,11 @@ bash scripts/e2e-focus-fill.sh         # 专注模式全面适配 78 项（1-12 
 - 改清单的 API 临界区**必须**包 `withManifestLock` / `withProjectLock`（见 4.2）
 - 上传的 `slot` 校验保持严格字符串正则，勿用裸 `Number()`
 - 删除/替换/缩减时**必须**同步删磁盘文件，且顺序恒为**先写清单、后删文件**
-- 新增 v2 路由**必须**先过 `resolveProjectId(id)`，不要直接 `readProject(id)` —— 后者在清单缺失时会返回"空白默认项目"，写下去就是凭空造项目 + 迁移判据被占
+- 新增业务路由**必须**先过 `resolveProjectParam` / `resolveProjectId(id, req)`：它们同时负责鉴权与 400/404 语义；不要绕过它们直接 `readProject(id)`（清单缺失时会返回"空白默认项目"，写下去就是凭空造项目 + 迁移判据被占）
+- 新增需要保护的端点时，用 `requireAuth(req)`；公开端点只允许 `/api`、`/api/auth/*`、`/api/files/*`、`/api/bundles/*`
+- 清单损坏必须抛 `ManifestCorruptError`，**禁止** catch 后返回空项目；临时文件/暂存目录要能被 `cleanupStaleFiles()` 清掉
+- 导入/导出改动必须保持「只新增、不覆盖」与「id/文件名全量重映射」；ZIP 路径逐条 `sanitizeZipEntryPath`
+- 评测字段只走 `src/lib/eval.ts`；`eval` 写入三态（undefined 不改 / null 清 / 对象合并）不要在各路由重复实现
 - 新增"减少内容"语义的 v1 写路径时，显式传 `{ allowTruncate: true }`；默认行为是**保留**视图外的条目
 - `slots.length === count`、`rows*cols >= count`、`slotCount >= items.length` 由服务端维护，前端不要自行裁剪数组
 - `layout`/`video` 的服务端校验逻辑在 `video-store.ts: isValidLayout / validateUploadFile`，客户端镜像逻辑在 `types.ts: isVideoFile`
@@ -411,7 +536,7 @@ bash scripts/e2e-focus-fill.sh         # 专注模式全面适配 78 项（1-12 
 - toast 一律按通道带固定 `id`（layout/import/slot/clear/play），防止快速操作时叠加
 - 视频元素永远 `object-contain`，不要改成 cover（会裁切，违背项目初衷）
 - 样式：不要移除 `globals.css` 里 `html` 的滚动条常驻规则和导航栏定宽规则（防抖动）
-- 改完跑四件套：`bun run typecheck` + `bun run lint` + `bun run build` + `bash scripts/api-v2-smoke-test.sh`
+- 改完跑五件套：`bun run typecheck` + `bun run lint` + `bun run build` + `node scripts/api-regression-test.mjs <url>` + `node scripts/api-backup-test.mjs <url>`；动了鉴权再加 `node scripts/api-auth-test.mjs <url> <password>`
 
 ## 12. 许可证
 

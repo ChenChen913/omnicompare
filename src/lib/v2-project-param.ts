@@ -12,7 +12,8 @@
  *   2) 默认项目的迁移判据被提前占用，v1 老数据永远迁不进来。
  * 所有 v2 路由必须先过这里，不允许再直接 readProject。
  */
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { requireAuth } from './auth';
 import { ensureDefaultProject, isValidId, projectExists } from './project-store';
 import { DEFAULT_PROJECT_ID } from './types';
 
@@ -20,7 +21,14 @@ const noStore = { 'Cache-Control': 'no-store' } as const;
 
 export type ResolvedProject = { id: string; error?: never } | { id?: never; error: NextResponse };
 
-export async function resolveProjectId(id: string): Promise<ResolvedProject> {
+/**
+ * v2 项目解析：先过鉴权，再判 id 格式与存在性。
+ * 鉴权放在这里而不是每个路由各写一行：所有 v2 路由都必须经过本函数
+ * （PROJECT.md §4.2-7），因此不存在「新路由忘了加鉴权」的漏网路径。
+ */
+export async function resolveProjectId(id: string, req?: NextRequest): Promise<ResolvedProject> {
+  const denied = await requireAuth(req);
+  if (denied) return { error: denied };
   if (!isValidId(id)) {
     return {
       error: NextResponse.json({ error: '无效的项目 id' }, { status: 400, headers: noStore }),

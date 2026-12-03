@@ -234,6 +234,9 @@ export interface Slot {
   iconPreset?: string;
   /** 单卡比例覆盖（Step 7 扩展字段，向后兼容）：null/缺省 = 跟随全局（蓝图 §13） */
   aspectRatio?: AspectRatio | null;
+  /** 人工评测信息（schema v2 扩展）：undefined = 视图未携带（写路径保留原值）；
+   *  null = 清除；对象 = 整体写入（仅由评测接口/写清单路径变更） */
+  eval?: ItemEval | null;
 }
 
 /** 排列矩阵：rows 行 × cols 列（rows*cols >= 视频数量，多出的为留空格） */
@@ -376,6 +379,35 @@ export function aspectLabel(a: AspectRatio | null | undefined): string {
 
 /* ============================== schema v2 ============================== */
 
+/**
+ * 人工评测信息（全部可选；缺省 = 未评测，与旧数据完全兼容）。
+ * 校验/归一化规则见 src/lib/eval.ts —— 磁盘数据与写接口共用同一份判据。
+ */
+export interface ItemEval {
+  /** 生成该内容使用的提示词 */
+  prompt?: string;
+  /** 模型名称（展示用，如 GPT-5 / Claude / Gemini） */
+  model?: string;
+  /** 模型版本/快照（可选） */
+  modelVersion?: string;
+  /** 生成时间（ISO 8601） */
+  generatedAt?: string;
+  /** 生成耗时（毫秒） */
+  durationMs?: number;
+  /** 生成成本（美元，可选；仅用于人工记录，不做汇率换算） */
+  costUSD?: number;
+  /** 人工评分 1-5 */
+  rating?: number;
+  /** 优点 */
+  pros?: string;
+  /** 缺点 */
+  cons?: string;
+  /** 评测备注 */
+  notes?: string;
+  /** 标签（≤8 个） */
+  tags?: string[];
+}
+
 /** 内容条目基础字段（id 为全生命周期稳定锚点，order 决定矩阵位置，0..n-1 紧凑无空洞） */
 export interface ContentItemBase {
   id: string;
@@ -384,6 +416,8 @@ export interface ContentItemBase {
   order: number;
   /** null = 跟随全局比例 */
   aspectRatio: AspectRatio | null;
+  /** 人工评测信息：缺省 = 未评测（旧项目数据无此字段） */
+  eval?: ItemEval;
   /** 卡片图标/头像（above 标题带）：缺省 = 未设置；仅由 /api/videos/icon 路由变更 */
   icon?: FileMeta | null;
   /** 图标管理模式（auto/manual/off）：缺省 = 老数据或未管理；见 model-icon-rules.ts */
@@ -518,6 +552,8 @@ export interface ProjectSummary {
   htmlCount: number;
   /** 图片条目数 */
   imageCount: number;
+  /** 清单损坏标记：仅列表接口在读取失败时给出（数据保持原样，点开详情会返回 500） */
+  broken?: boolean;
 }
 
 /** 从完整项目提取列表摘要（纯函数） */

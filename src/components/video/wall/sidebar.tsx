@@ -11,11 +11,13 @@ import {
   ChevronRight,
   Clapperboard,
   Code2,
+  Download,
   Film,
   Image as ImageIcon,
   Library,
   LayoutGrid,
   Settings,
+  Star,
   UploadCloud,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -53,6 +55,11 @@ export function Sidebar(props: {
   onUpdateProject: (id: string, patch: { name?: string; status?: ProjectSummary['status'] }) => void;
   onDeleteProject: (id: string) => void;
   onImportClick: () => void;
+  /** 导出当前项目为 ZIP（清单 + 全部文件，可在另一实例导入） */
+  onExportProject: () => void;
+  /** 已填写评测信息的条目数（>0 才显示汇总入口） */
+  evalCount: number;
+  onOpenEvalSummary: () => void;
   onSetView: (view: 'workspace' | 'library') => void;
   onFocusSlot: (index: number) => void;
 }) {
@@ -61,7 +68,6 @@ export function Sidebar(props: {
     view, projectsCount, renameDraft, projectBusy, busy,
     onRenameDraftChange, onUpdateProject, onDeleteProject, onImportClick, onSetView, onFocusSlot,
   } = props;
-
   const videoCount = slots.filter((s) => s.video).length;
   const htmlCount = slots.filter((s) => s.kind === 'html' && s.html).length;
   const imageCount = slots.filter((s) => s.kind === 'image' && s.image).length;
@@ -206,6 +212,20 @@ export function Sidebar(props: {
                       默认项目不可删除；删除其他项目会连同其内容文件一并移除。
                     </p>
                   )}
+
+                  {/* 导出：清单 + 内容文件打包，另一台实例可直接导入 */}
+                  <p className="mt-3 text-xs font-semibold tracking-wide text-muted-foreground">备份</p>
+                  <button
+                    type="button"
+                    onClick={props.onExportProject}
+                    className="mt-1.5 flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-border bg-muted/40 text-xs font-medium text-foreground/90 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden />
+                    导出项目 ZIP
+                  </button>
+                  <p className="mt-1.5 text-[10px] leading-relaxed text-muted-foreground/60">
+                    含标题、顺序、布局、评测信息与全部文件；导入端以新项目新增，不覆盖现有数据。
+                  </p>
                 </PopoverContent>
               </Popover>
             </div>
@@ -221,6 +241,21 @@ export function Sidebar(props: {
             <UploadCloud className="h-4 w-4" aria-hidden />
             添加内容
           </button>
+
+          {/* 评测汇总：只在填过评测信息后出现，避免给未使用该能力的项目增噪 */}
+          {props.evalCount > 0 && (
+            <button
+              type="button"
+              onClick={props.onOpenEvalSummary}
+              className="flex w-full items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-[13px] font-medium text-foreground/90 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+            >
+              <Star className="h-4 w-4 text-amber-500" aria-hidden />
+              评测汇总
+              <span className="ml-auto rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-amber-600">
+                {props.evalCount}
+              </span>
+            </button>
+          )}
 
           {/* 视图导航（工作空间 / 项目库；设置入口评估后维持占位，见 BLUEPRINT D13） */}
           <nav className="flex flex-col gap-1" aria-label="视图切换">
