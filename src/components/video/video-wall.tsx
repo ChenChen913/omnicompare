@@ -2114,10 +2114,12 @@ export function VideoWall() {
               muted={settings.mutedAll}
               playbackRate={settings.rate}
               showTitles={settings.showTitles}
-              titleAlign={settings.titleAlign}
               titleFontSize={settings.titleFontSize}
               titleWeight={settings.titleWeight}
               titleColor={settings.titleColor}
+              aspect={settings.aspect}
+              customRatio={settings.customRatio}
+              letterboxFill={settings.letterboxFill}
               wallRef={wallRef}
             />
           ) : (

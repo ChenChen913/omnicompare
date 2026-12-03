@@ -419,14 +419,6 @@ async function main() {
     const matrixShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
     await fsp.writeFile(path.join(OUT_DIR, 'ui-focus-matrix.png'), Buffer.from(matrixShot.data, 'base64'));
 
-    // 模拟浏览器拒绝自动播放：先让 play() 抛 NotAllowedError，验证提示与点击恢复
-    await evalJs(`(() => {
-      window.__ocOrigPlay = HTMLMediaElement.prototype.play;
-      HTMLMediaElement.prototype.play = function () {
-        return Promise.reject(new DOMException('blocked', 'NotAllowedError'));
-      };
-      return true;
-    })()`);
     await evalJs(`document.querySelector('button[aria-label="切换到逐个播放"]')?.click()`);
     await sleep(700);
     check('逐个模式预载窗口最多三个视频，仅一个当前视频', (await evalJs(`(() => {
@@ -438,20 +430,15 @@ async function main() {
     check('逐个模式序号为 1 / 4', (await evalJs(`document.querySelector('[data-single-counter]')?.textContent.trim()`)) === '1 / 4');
     check('首个视频遵循矩阵顺序（模型 D）', (await evalJs(`document.querySelector('[data-single-title]')?.textContent.trim()`)) === '模型 D');
     check(
-      '顶部模型行保留名称',
-      await evalJs(`!!document.querySelector('[data-single-header] [data-single-title]')`),
-    );
-    check(
-      '逐个视频按原始比例显示，不裁切也不拉伸',
+      '进入逐个模式默认暂停，等用户手动播放',
       await evalJs(`(() => {
         const v = document.querySelector('[data-focus-single-video][data-active="true"]');
-        const r = v?.getBoundingClientRect();
-        return document.querySelector('[data-single-fit]')?.dataset.singleFit === 'fit'
-          && !!v && v.className.includes('object-contain')
-          && !v.className.includes('transition-opacity')
-          && !!r && r.width > 0 && r.height > 0
-          && Math.abs(r.width / r.height - v.videoWidth / v.videoHeight) < 0.03;
+        return !!v && v.paused === true && v.ended === false && !!document.querySelector('button[aria-label="播放"]');
       })()`),
+    );
+    check(
+      '画面左上角模型标识保留名称',
+      await evalJs(`!!document.querySelector('[data-single-header] [data-single-title]')`),
     );
     const layoutGeometry = await evalJs(`(() => {
       const rect = (el) => {
@@ -460,6 +447,7 @@ async function main() {
       };
       return {
         video: rect(document.querySelector('[data-focus-single-video][data-active="true"]')),
+        content: rect(document.querySelector('[data-single-content]')),
         stage: rect(document.querySelector('[data-single-stage]')),
         controls: rect(document.querySelector('[data-single-controls]')),
         header: rect(document.querySelector('[data-single-header]')),
@@ -469,34 +457,78 @@ async function main() {
     })()`);
     check(
       '逐个视频缩小，不再铺满整个视口',
-      !!layoutGeometry.video
-        && layoutGeometry.video.width <= layoutGeometry.innerWidth * 0.8
-        && layoutGeometry.video.height <= layoutGeometry.innerHeight * 0.8
-        && layoutGeometry.video.width < layoutGeometry.innerWidth - 100,
+      !!layoutGeometry.stage
+        && layoutGeometry.stage.width <= layoutGeometry.innerWidth * 0.8
+        && layoutGeometry.stage.height <= layoutGeometry.innerHeight * 0.8
+        && layoutGeometry.stage.width < layoutGeometry.innerWidth - 100,
       JSON.stringify(layoutGeometry),
     );
     check(
-      '控制条在视频下方，顶部模型行在视频上方',
-      !!layoutGeometry.video
+      '模型标识在画面左上角，控制条在画框下方',
+      !!layoutGeometry.stage
+        && !!layoutGeometry.content
+        && !!layoutGeometry.header
         && !!layoutGeometry.controls
-        && layoutGeometry.controls.y >= layoutGeometry.video.bottom - 1
-        && layoutGeometry.controls.bottom <= layoutGeometry.innerHeight + 1
-        && (!layoutGeometry.header || layoutGeometry.header.bottom <= layoutGeometry.video.y + 1),
+        && layoutGeometry.header.x >= layoutGeometry.content.x - 1
+        && layoutGeometry.header.y >= layoutGeometry.content.y - 1
+        && layoutGeometry.header.x - layoutGeometry.content.x <= 20
+        && layoutGeometry.header.y - layoutGeometry.content.y <= 20
+        && layoutGeometry.controls.y >= layoutGeometry.stage.bottom - 1
+        && layoutGeometry.controls.bottom <= layoutGeometry.innerHeight + 1,
       JSON.stringify(layoutGeometry),
     );
     check(
-      '视频与舞台同尺寸，舞台内没有内建黑边',
+      '画框按项目比例固定，视频 contain 不裁切也不拉伸',
+      await evalJs(`(() => {
+        const v = document.querySelector('[data-focus-single-video][data-active="true"]');
+        const stage = document.querySelector('[data-single-stage]');
+        const sr = stage?.getBoundingClientRect();
+        return document.querySelector('[data-single-fit]')?.dataset.singleFit === 'fit'
+          && !!v && v.className.includes('object-contain')
+          && !v.className.includes('transition-opacity')
+          && !!sr && sr.width > 0 && sr.height > 0
+          && Math.abs(sr.width / sr.height - 16 / 9) < 0.03;
+      })()`),
+    );
+    check(
+      '视频画面居中在固定画框内，不撑破画框',
       !!layoutGeometry.video
         && !!layoutGeometry.stage
-        && Math.abs(layoutGeometry.video.width - layoutGeometry.stage.width) < 1
-        && Math.abs(layoutGeometry.video.height - layoutGeometry.stage.height) < 1,
+        && layoutGeometry.video.width <= layoutGeometry.stage.width + 1
+        && layoutGeometry.video.height <= layoutGeometry.stage.height + 1
+        && layoutGeometry.video.x >= layoutGeometry.stage.x - 1
+        && layoutGeometry.video.y >= layoutGeometry.stage.y - 1,
       JSON.stringify(layoutGeometry),
     );
-    check('自动播放被拦截时显示点击提示', await evalJs(`document.body.innerText.includes('浏览器已阻止自动播放')`));
+    await evalJs(`document.querySelector('button[aria-label="播放"]')?.click()`);
+    check(
+      '手动点击播放可开始',
+      await waitFor(`(() => { const v = document.querySelector('[data-focus-single-video][data-active="true"]'); return !!v && !v.paused; })()`),
+    );
+    await evalJs(`document.querySelector('button[aria-label="暂停"]')?.click()`);
+    check('手动暂停可停住', await waitFor(`document.querySelector('[data-focus-single-video][data-active="true"]')?.paused === true`));
+    await evalJs(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true })); true`);
+    check(
+      '空格可开始播放',
+      await waitFor(`(() => { const v = document.querySelector('[data-focus-single-video][data-active="true"]'); return !!v && !v.paused; })()`),
+    );
+    await evalJs(`document.querySelector('button[aria-label="暂停"]')?.click()`);
+    await waitFor(`document.querySelector('[data-focus-single-video][data-active="true"]')?.paused === true`);
+
+    // 模拟浏览器拒绝播放：点击播放后验证提示与点击恢复
+    await evalJs(`(() => {
+      window.__ocOrigPlay = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        return Promise.reject(new DOMException('blocked', 'NotAllowedError'));
+      };
+      return true;
+    })()`);
+    await evalJs(`document.querySelector('button[aria-label="播放"]')?.click()`);
+    check('播放被拦截时显示点击提示', await waitFor(`document.body.innerText.includes('浏览器已阻止自动播放')`));
     await evalJs(`HTMLMediaElement.prototype.play = window.__ocOrigPlay; delete window.__ocOrigPlay; true`);
     await evalJs(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '点击播放')?.click()`);
     check(
-      '点击后视频恢复播放',
+      '点击提示后视频恢复播放',
       await waitFor(`(() => { const v = document.querySelector('[data-focus-single-video][data-active="true"]'); return !!v && !v.paused; })()`),
     );
     const srcInfo = await evalJs(`(() => {
@@ -516,6 +548,31 @@ async function main() {
     );
     check('自动切换后标题同步（模型 C）', (await evalJs(`document.querySelector('[data-single-title]')?.textContent.trim()`)) === '模型 C');
     check('自动切换后没有转圈加载', await evalJs(`!document.querySelector('[data-focus-single] .animate-spin')`));
+    const switchedGeometry = await evalJs(`(() => {
+      const rect = (el) => {
+        const r = el?.getBoundingClientRect();
+        return r ? { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom } : null;
+      };
+      return {
+        stage: rect(document.querySelector('[data-single-stage]')),
+        controls: rect(document.querySelector('[data-single-controls]')),
+      };
+    })()`);
+    check(
+      '切换视频后画框尺寸不变',
+      !!layoutGeometry.stage && !!switchedGeometry.stage
+        && Math.abs(layoutGeometry.stage.width - switchedGeometry.stage.width) < 1
+        && Math.abs(layoutGeometry.stage.height - switchedGeometry.stage.height) < 1
+        && Math.abs(layoutGeometry.stage.y - switchedGeometry.stage.y) < 1,
+      JSON.stringify({ before: layoutGeometry.stage, after: switchedGeometry.stage }),
+    );
+    check(
+      '切换视频后底部操作条位置不变',
+      !!layoutGeometry.controls && !!switchedGeometry.controls
+        && Math.abs(layoutGeometry.controls.y - switchedGeometry.controls.y) < 1
+        && Math.abs(layoutGeometry.controls.bottom - switchedGeometry.controls.bottom) < 1,
+      JSON.stringify({ before: layoutGeometry.controls, after: switchedGeometry.controls }),
+    );
 
     await evalJs(`document.querySelector('button[aria-label="下一个视频"]')?.click()`);
     check(
@@ -578,6 +635,29 @@ async function main() {
       '重新进入逐个模式从第一个开始',
       await waitFor(`document.querySelector('[data-single-counter]')?.textContent.trim() === '1 / 4'`),
     );
+    check(
+      '重新进入逐个模式仍默认暂停',
+      await evalJs(`(() => {
+        const v = document.querySelector('[data-focus-single-video][data-active="true"]');
+        return !!v && v.paused === true && !!document.querySelector('button[aria-label="播放"]');
+      })()`),
+    );
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
+    await sleep(350);
+    check(
+      '浏览器窗口缩放后控制条仍紧贴画框下方',
+      await evalJs(`(() => {
+        const r = (el) => el?.getBoundingClientRect();
+        const stage = r(document.querySelector('[data-single-stage]'));
+        const controls = r(document.querySelector('[data-single-controls]'));
+        return !!stage && !!controls
+          && stage.width <= window.innerWidth * 0.8
+          && controls.y >= stage.bottom - 1
+          && controls.bottom <= window.innerHeight + 1;
+      })()`),
+    );
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await sleep(350);
     const singleShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
     await fsp.writeFile(path.join(OUT_DIR, 'ui-focus-single.png'), Buffer.from(singleShot.data, 'base64'));
     await evalJs(`document.querySelector('button[aria-label="退出专注模式"]')?.click()`);
