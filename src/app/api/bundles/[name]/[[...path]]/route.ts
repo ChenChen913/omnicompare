@@ -30,13 +30,9 @@ type Ctx = { params: Promise<{ name: string; path?: string[] }> };
 export async function GET(req: NextRequest, { params }: Ctx) {
   const { name, path: rawSegments } = await params;
 
-  const dir = await resolveBundleDir(name);
-  if (!dir) {
-    return NextResponse.json({ error: '资源包不存在' }, { status: 404, headers: noStore });
-  }
-
   // 鉴权：包内相对资源会继承路径前缀，所以内容令牌放在 `/_c/<token>/` 段里；
   // 兼容旧的直接路径（会话 Cookie 或 ?ct= 令牌仍可用），但沙箱 iframe 主要走路径令牌。
+  // 先鉴权再查包目录，避免未授权用户通过 404/401 差异探测某个资源包是否存在。
   let segments = rawSegments && rawSegments.length > 0 ? [...rawSegments] : ['index.html'];
   let pathToken: string | null = null;
   if (segments[0] === '_c' && segments.length >= 2) {
@@ -53,6 +49,12 @@ export async function GET(req: NextRequest, { params }: Ctx) {
       );
     }
   }
+
+  const dir = await resolveBundleDir(name);
+  if (!dir) {
+    return NextResponse.json({ error: '资源包不存在' }, { status: 404, headers: noStore });
+  }
+
   for (const seg of segments) {
     if (!seg || seg === '.' || seg === '..' || seg.includes('\0')) {
       return NextResponse.json({ error: '非法的资源路径' }, { status: 400, headers: noStore });

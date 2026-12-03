@@ -18,7 +18,7 @@
 7. **测试命令**：
    - `node scripts/api-regression-test.mjs` — 零外部依赖，67 项断言（总数恒定，不随环境漂移）
    - `node scripts/api-backup-test.mjs` — 41 项，备份/恢复/清单损坏/路径穿越
-   - `node scripts/api-auth-test.mjs` — 39 项，访问控制与内容令牌（需带密码实例）
+   - `node scripts/api-auth-test.mjs` — 40 项，访问控制与内容令牌（需带密码实例）
    - `node scripts/ui-smoke-test.mjs` — 11 项，Edge/Chrome CDP UI 冒烟（CI 用 headless Chrome）
    - `bash scripts/api-adversarial-test.sh`、`bash scripts/api-v2-smoke-test.sh` — 需 curl + jq + python3
 8. **仓库规模**：

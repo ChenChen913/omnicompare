@@ -179,6 +179,12 @@ async function main() {
     }
 
     // zip 资源包：包内相对资源必须继承 /_c/<token>/ 前缀
+    const unknownBundle = await req(
+      'GET',
+      '/api/bundles/00000000-0000-4000-8000-000000000000.html/index.html',
+    );
+    check('未授权探测不存在的资源包 → 401（不泄露存在性）', unknownBundle.status === 401, `实际 ${unknownBundle.status}`);
+
     const zip = zipSync({
       'index.html': strToU8('<html><body>auth bundle</body></html>'),
       'style.css': strToU8('body{color:green}'),

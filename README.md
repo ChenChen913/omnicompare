@@ -257,7 +257,7 @@ node scripts/api-regression-test.mjs
 # 备份 / 恢复 / 数据一致性（41 项）；需要能直接访问测试实例的数据目录
 OMNI_DATA_DIR=/tmp/omni-test node scripts/api-backup-test.mjs http://localhost:3000
 
-# 访问控制（39 项）：需另起一个启用密码的实例
+# 访问控制（40 项）：需另起一个启用密码的实例
 OMNI_ACCESS_PASSWORD=test-pass-12345 OMNI_DATA_DIR=/tmp/omni-auth PORT=3101 node .next/standalone/server.js
 node scripts/api-auth-test.mjs http://127.0.0.1:3101 test-pass-12345
 

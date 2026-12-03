@@ -117,7 +117,7 @@ scripts/
 ├── find-dead-code.mjs            # import 图可达性分析，列出不可达模块（死代码体检）
 ├── api-regression-test.mjs       # 现行主回归套件（67 项，零依赖 node 直跑）
 ├── api-backup-test.mjs           # 备份/恢复/数据一致性（41 项，零依赖）
-├── api-auth-test.mjs             # 访问控制与内容令牌对抗（39 项，零依赖）
+├── api-auth-test.mjs             # 访问控制与内容令牌对抗（40 项，零依赖）
 ├── ui-smoke-test.mjs             # 本地 UI 冒烟（CDP 驱动 Edge/Chrome，11 项，不依赖 Playwright）
 ├── api-adversarial-test.sh       # v1 API 对抗测试（需 curl + jq + python3）
 ├── api-v2-smoke-test.sh          # v2 API 冒烟 + 对抗测试（需 curl + jq + python3）
@@ -461,7 +461,7 @@ node scripts/api-regression-test.mjs http://127.0.0.1:3100
 # 备份与数据一致性（41 项）：导出→导入还原、路径穿越拒绝、非法 zip、清单损坏保护、实例备份/恢复
 OMNI_DATA_DIR=/tmp/omni-test node scripts/api-backup-test.mjs http://127.0.0.1:3100
 
-# 访问控制（39 项）：未登录 401/3xx、Cookie 属性、错误密码、跨站 Origin、限流、登出、文件/资源包令牌
+# 访问控制（40 项）：未登录 401/3xx、Cookie 属性、错误密码、跨站 Origin、限流、登出、文件/资源包令牌
 OMNI_ACCESS_PASSWORD=test-pass-12345 OMNI_DATA_DIR=/tmp/omni-auth PORT=3101 node .next/standalone/server.js
 node scripts/api-auth-test.mjs http://127.0.0.1:3101 test-pass-12345
 
