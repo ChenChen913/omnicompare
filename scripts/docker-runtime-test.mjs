@@ -17,7 +17,7 @@
  * 但镜像、环境变量、数据目录与 compose 完全一致；compose 配置由 CI 单独 `docker compose config` 校验。
  */
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -152,15 +152,24 @@ function containerLogs(name) {
 }
 
 const created = [];
+const createdVolumes = [];
 const tempDirs = [];
 
-function startContainer(name, dataDir, port) {
+function createVolume(name) {
+  docker(['volume', 'create', name]);
+  createdVolumes.push(name);
+}
+
+function startContainer(name, volume, port) {
   created.push(name);
   docker([
     'run', '-d',
     '--name', name,
     '-p', `127.0.0.1:${port}:3000`,
-    '-v', `${dataDir}:/app/data`,
+    // 用 Docker 命名卷而不是宿主 bind mount：CI 上宿主 uid 与容器内 root
+    // 会让测试收尾 rm -rf 拿到 EACCES；命名卷由 Docker 管理权限，且同样
+    // 覆盖「数据写在卷里、重启/换容器仍在」这条路径。
+    '-v', `${volume}:/app/data`,
     '-e', `OMNI_ACCESS_PASSWORD=${PASSWORD}`,
     '-e', 'OMNI_TRUST_PROXY=0',
     // 只缩短健康检查节奏，检查命令仍是镜像里那条
@@ -188,25 +197,17 @@ async function main() {
   const imageInspect = JSON.parse(docker(['image', 'inspect', IMAGE]).stdout)[0];
   check('镜像自带 HEALTHCHECK', Boolean(imageInspect?.Config?.Healthcheck?.Test?.length));
 
-  const dataA = mkdtempSync(path.join(os.tmpdir(), 'omni-docker-a-'));
-  const dataB = mkdtempSync(path.join(os.tmpdir(), 'omni-docker-b-'));
-  // Linux CI 上 mkdtemp 是 0700，容器内 node 用户（非宿主 uid）会写不进去；
-  // 放宽到 0777（Windows 上 chmod 只影响只读位，无副作用）。
-  for (const dir of [dataA, dataB]) {
-    try {
-      chmodSync(dir, 0o777);
-    } catch {
-      /* Windows / 受限文件系统忽略 */
-    }
-  }
   const scratch = mkdtempSync(path.join(os.tmpdir(), 'omni-docker-backup-'));
   scratchDir = scratch;
-  tempDirs.push(dataA, dataB, scratch);
+  tempDirs.push(scratch);
   const nameA = `${NAME_PREFIX}-a`;
   const nameB = `${NAME_PREFIX}-b`;
+  const volumeA = `${NAME_PREFIX}-vol-a`;
+  const volumeB = `${NAME_PREFIX}-vol-b`;
 
   console.log('\n=== 1. 启动容器（挂载空卷 A + 访问密码）===');
-  startContainer(nameA, dataA, PORT);
+  createVolume(volumeA);
+  startContainer(nameA, volumeA, PORT);
   activeContainer = nameA;
   check('容器进入 healthy', await waitHealthy(nameA), containerLogs(nameA));
 
@@ -278,7 +279,8 @@ async function main() {
 
   console.log('\n=== 3. 全新数据卷 + 恢复备份 ===');
   rmContainer(nameA);
-  startContainer(nameB, dataB, PORT);
+  createVolume(volumeB);
+  startContainer(nameB, volumeB, PORT);
   activeContainer = nameB;
   check('第二个容器 healthy', await waitHealthy(nameB), containerLogs(nameB));
 
@@ -318,6 +320,7 @@ main()
   })
   .finally(() => {
     for (const name of created) rmContainer(name);
+    for (const volume of createdVolumes) docker(['volume', 'rm', '-f', volume], { allowFail: true });
     for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
     console.log(`\n${failures.length === 0 ? '✅ 全部通过' : '❌ 存在失败'}：${passed} 通过 / ${failures.length} 失败`);
     if (failures.length > 0) {
