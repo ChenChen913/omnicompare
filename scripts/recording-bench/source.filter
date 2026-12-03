@@ -1,0 +1,10 @@
+[0:v]drawgrid=w=80:h=80:t=1:c=gray@0.30,
+drawtext=fontfile='__FONT__':text='OmniCompare 录屏画质基线':x=80:y=56:fontsize=56:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=14,
+drawtext=fontfile='__FONT__':text='小字 22px The quick brown fox jumps over the lazy dog 0123456789':x=80:y=150:fontsize=22:fontcolor=0xE8E8E8:box=1:boxcolor=black@0.55:boxborderw=10,
+drawtext=fontfile='__FONT__':text='细线网格 运动方块 2s/10s 闪白与滴声':x=80:y=1002:fontsize=22:fontcolor=0xCCCCCC:box=1:boxcolor=black@0.55:boxborderw=8,
+drawbox=x='mod(t*160\,1800)':y=880:w=48:h=48:color=0xFFA500:t=fill,
+drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,2,2.04)+between(t,10,10.04)'[v];
+[2:a]asplit=2[b1][b2];
+[b1]adelay=2000|2000[d1];
+[b2]adelay=10000|10000[d2];
+[1:a][d1][d2]amix=inputs=3:normalize=0[a]

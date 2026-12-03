@@ -30,6 +30,9 @@
     "test:session": "node scripts/api-session-rotation-test.mjs",
     "test:eval-stats": "bun scripts/eval-stats-test.mjs",
     "test:client-ip": "bun scripts/client-ip-test.mjs",
+    "test:recorder": "bun scripts/screen-recorder-test.mjs",
+    "test:recording-stage": "bun scripts/recording-stage-test.mjs",
+    "test:docker": "node scripts/docker-runtime-test.mjs",
     "test:ui": "node scripts/ui-smoke-test.mjs"
   },
   "dependencies": {

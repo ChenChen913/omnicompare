@@ -18,14 +18,36 @@ type CaptureOptions = DisplayMediaStreamOptions & {
   video?: MediaTrackConstraints & { cursor?: 'always' | 'motion' | 'never' };
 };
 
+/** 捕获请求的目标尺寸：CSS 像素 × DPR，得到屏幕物理像素；DPR 非法时按 1 处理 */
+export function captureTargetSize(cssWidth: number, cssHeight: number, dpr = 1) {
+  const ratio = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  return {
+    width: Math.max(1, Math.round(cssWidth * ratio)),
+    height: Math.max(1, Math.round(cssHeight * ratio)),
+  };
+}
+
 /** 捕获当前标签页（含标签页音频）；失败/超时返回 null，不抛错 */
 export async function requestTabCapture(timeoutMs = 10000): Promise<MediaStream | null> {
   if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) return null;
 
+  // Windows 缩放 125%/150% 时，Chrome 默认按 CSS 像素给捕获面（例如 1350×616），
+  // 成片分辨率会明显低于屏幕物理像素。这里按「CSS 尺寸 × DPR」给 ideal 约束：
+  // 100% 缩放下与原来一致；高 DPI 下实测能把捕获面提升到物理像素（2028×878）。
+  // 仍不写死宽高：浏览器给不了时会自动缩放，不会失败。
+  const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
+  const { width: targetWidth, height: targetHeight } = captureTargetSize(
+    typeof window === 'undefined' ? 1920 : window.innerWidth,
+    typeof window === 'undefined' ? 1080 : window.innerHeight,
+    dpr,
+  );
   const options: CaptureOptions = {
-    // 不指定 width/height：MDN 明确说明这两个约束是对已选画面做缩放，而不是提高源分辨率。
-    // 想要更清晰只能扩大源（全屏/放大窗口），所以这里只把帧率拉满，分辨率交给浏览器原生输出。
-    video: { frameRate: { ideal: 60, max: 60 }, cursor: 'never' },
+    video: {
+      width: { ideal: targetWidth },
+      height: { ideal: targetHeight },
+      frameRate: { ideal: 60, max: 60 },
+      cursor: 'never',
+    },
     audio: true,
     preferCurrentTab: true,
     selfBrowserSurface: 'include',

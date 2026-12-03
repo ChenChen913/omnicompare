@@ -90,3 +90,8 @@ server.log
 /*.mp4
 /*.mov
 /*.mkv
+
+# 录制画质基准的本地产物（测试片/构建页/测量结果，均可重生成）
+/scripts/recording-bench/source.mp4
+/scripts/recording-bench/bench.js
+/scripts/recording-bench/out/

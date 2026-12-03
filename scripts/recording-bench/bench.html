@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>OmniCompare Capture Bench</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #0b0b0d; color: #eee; font: 14px/1.4 system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+  #stage {
+    width: min(92vw, calc((100vh - 160px) * 16 / 9));
+    aspect-ratio: 16 / 9;
+    background: #000;
+    position: relative;
+    overflow: hidden;
+    box-shadow: 0 0 0 1px #333;
+  }
+  #src { width: 100%; height: 100%; object-fit: contain; display: block; }
+  #hud { font-size: 12px; color: #888; }
+</style>
+</head>
+<body>
+  <div id="stage"><video id="src" src="/source.mp4" playsinline></video></div>
+  <div id="hud">recording bench</div>
+  <script src="/bench.js"></script>
+</body>
+</html>

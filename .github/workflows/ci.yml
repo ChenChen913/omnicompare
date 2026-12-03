@@ -73,6 +73,12 @@ jobs:
       - name: 限流 IP 解析单元测试（伪造转发头）
         run: bun scripts/client-ip-test.mjs
 
+      - name: 录屏纯函数单元测试（高 DPI 捕获尺寸/码率）
+        run: bun scripts/screen-recorder-test.mjs
+
+      - name: 录制舞台拆分单元测试（裁切/暂停剪辑/录制会话）
+        run: bun scripts/recording-stage-test.mjs
+
       - name: 备份/恢复与数据一致性测试
         env:
           OMNI_DATA_DIR: ${{ runner.temp }}/omni-data
@@ -149,9 +155,14 @@ jobs:
         run: docker compose config --quiet
 
       # 只构建不推送：验证 Dockerfile 与 standalone 产物在干净环境里可用。
-      # 运行/健康检查需要数据卷与密码，已在本地和发布前手工验证。
       - name: 构建镜像
         run: docker build -t omnicompare:ci .
+
+      # 真起容器、真挂卷、真重启：健康检查、未登录/错密码/正确密码、建项目、
+      # 实例备份 zip、restart 后数据仍在、换新卷恢复备份。
+      # 不套 compose（固定容器名/端口会与真实部署冲突），镜像与环境变量与 compose 一致。
+      - name: 容器运行时测试（卷/重启/备份恢复）
+        run: node scripts/docker-runtime-test.mjs --image omnicompare:ci
 
   ui:
     runs-on: ubuntu-latest

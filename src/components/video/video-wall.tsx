@@ -45,7 +45,9 @@ import {
 } from '@/lib/types';
 import { presetForIconFile } from '@/lib/model-icon-rules';
 import { VideoCard } from './video-card';
-import { createTabRecorder, downloadRecording, estimateRecorderMeta, recordingFilename, requestTabCapture, type RecorderMeta } from '@/lib/screen-recorder';
+import { estimateRecorderMeta, requestTabCapture, type RecorderMeta } from '@/lib/screen-recorder';
+import { computeStageCrop, shouldToggleRecorderPause } from '@/lib/recording-stage';
+import { RecordingSession } from '@/lib/recording-session';
 import { useWallSettings } from './wall/use-wall-settings';
 import { useProjects } from './wall/use-projects';
 import { useAutoFit } from './wall/use-autofit';
@@ -169,10 +171,8 @@ export function VideoWall() {
   const recCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const recVideoRef = useRef<HTMLVideoElement | null>(null);
   const recRafRef = useRef<number | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const recChunksRef = useRef<Blob[]>([]);
-  /** 长录制提醒定时器：分片全部留在内存里，录太久有内存压力 */
-  const recLongWarnRef = useRef<number | null>(null);
+  /** MediaRecorder 会话（分片/下载/暂停/长录制提醒都在 RecordingSession 内） */
+  const recSessionRef = useRef<RecordingSession | null>(null);
   /** 专注模式网页备场：idle（未挂载）→ loading（挂载+hold）→ playing ⇄ paused */
   const [focusStage, setFocusStage] = useState<'idle' | 'loading' | 'playing' | 'paused'>('idle');
   const [focusSuspended, setFocusSuspended] = useState(false);
@@ -1354,18 +1354,13 @@ export function VideoWall() {
   }, [mode, focusStage, htmlReadySet.length, sendHtmlCommand]);
 
   /* ---------- 录制舞台 ---------- */
-  /** 停止录制：onstop 里统一生成 Blob 并下载 */
+  /** 停止录制：onstop 里统一生成 Blob 并下载（见 RecordingSession） */
   const stopRecorder = useCallback(() => {
-    const rec = recorderRef.current;
-    if (rec && rec.state !== 'inactive') rec.stop();
-    recorderRef.current = null;
+    recSessionRef.current?.stop();
+    recSessionRef.current = null;
     setRecActive(false);
     setRecPaused(false);
     setRecMeta(null);
-    if (recLongWarnRef.current !== null) {
-      window.clearTimeout(recLongWarnRef.current);
-      recLongWarnRef.current = null;
-    }
     if (recRafRef.current !== null) {
       cancelAnimationFrame(recRafRef.current);
       recRafRef.current = null;
@@ -1422,28 +1417,23 @@ export function VideoWall() {
     if (!source || !video || !stage) return false;
     const vw = video.videoWidth || Math.round(innerWidth * devicePixelRatio);
     const vh = video.videoHeight || Math.round(innerHeight * devicePixelRatio);
-    if (vw < 2 || vh < 2) return false;
-    const rect = stage.getBoundingClientRect();
-    const sx = vw / Math.max(1, innerWidth);
-    const sy = vh / Math.max(1, innerHeight);
-    const cropX = Math.max(0, Math.round(rect.left * sx));
-    const cropY = Math.max(0, Math.round(rect.top * sy));
-    // H.264 编码器要求偶数宽高（奇数尺寸在部分版本会被拒绝或自动补边），
-    // 这里向下取偶，最多丢 1px，避免成片出现黑边或编码失败。
-    const rawW = Math.min(vw - cropX, Math.round(rect.width * sx));
-    const rawH = Math.min(vh - cropY, Math.round(rect.height * sy));
-    const cropW = Math.max(2, rawW - (rawW % 2));
-    const cropH = Math.max(2, rawH - (rawH % 2));
-    if (cropW < 16 || cropH < 16) return false;
+    const crop = computeStageCrop({
+      videoWidth: vw,
+      videoHeight: vh,
+      viewportWidth: Math.max(1, innerWidth),
+      viewportHeight: Math.max(1, innerHeight),
+      stageRect: stage.getBoundingClientRect(),
+    });
+    if (!crop) return false;
 
     const canvas = document.createElement('canvas');
-    canvas.width = cropW;
-    canvas.height = cropH;
+    canvas.width = crop.width;
+    canvas.height = crop.height;
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return false;
     const draw = () => {
       try {
-        ctx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+        ctx.drawImage(video, crop.x, crop.y, crop.width, crop.height, 0, 0, crop.width, crop.height);
       } catch {}
       recRafRef.current = requestAnimationFrame(draw);
     };
@@ -1461,35 +1451,28 @@ export function VideoWall() {
   /** 倒计时归零时才开始写数据：此时舞台已干净，录到的第一帧就是动画起点 */
   const beginRecorder = useCallback(() => {
     const stream = recStageStreamRef.current ?? recStreamRef.current;
-    if (!stream || recorderRef.current) return;
-    const created = createTabRecorder(stream);
-    if (!created) return;
-    const { recorder: rec, meta } = created;
-    recChunksRef.current = [];
-    rec.ondataavailable = (e) => {
-      if (e.data.size > 0) recChunksRef.current.push(e.data);
-    };
-    rec.onstop = () => {
-      const blob = new Blob(recChunksRef.current, { type: rec.mimeType || 'video/webm' });
-      recChunksRef.current = [];
-      if (blob.size > 0) {
-        downloadRecording(blob, recordingFilename(rec.mimeType));
-        toast.success(`录制已保存为 ${rec.mimeType.includes('mp4') ? 'MP4' : 'WebM'}`, { id: 'record-save' });
-      }
-    };
-    rec.start(1000);
-    recorderRef.current = rec;
-    setRecMeta(meta);
-    setRecActive(true);
-    // 分片在内存里累积（高码率 10 分钟约 1.5–3GB），提醒用户分段录制
-    if (recLongWarnRef.current !== null) window.clearTimeout(recLongWarnRef.current);
-    recLongWarnRef.current = window.setTimeout(() => {
-      recLongWarnRef.current = null;
-      toast.warning('已连续录制 10 分钟：分片暂存在内存中，建议 Esc 保存后分段继续', {
-        id: 'record-long',
-        duration: 8000,
+    if (!stream || recSessionRef.current) return;
+    let session: RecordingSession;
+    try {
+      session = new RecordingSession({
+        stream,
+        onSaved: (mime) => {
+          toast.success(`录制已保存为 ${mime.includes('mp4') ? 'MP4' : 'WebM'}`, { id: 'record-save' });
+        },
+        onLongRecording: () => {
+          toast.warning('已连续录制 10 分钟：分片暂存在内存中（1080p 约 2GB，4K 约 6GB），建议 Esc 保存后分段继续', {
+            id: 'record-long',
+            duration: 8000,
+          });
+        },
       });
-    }, 10 * 60 * 1000);
+    } catch {
+      return;
+    }
+    session.start(1000);
+    recSessionRef.current = session;
+    setRecMeta(session.meta);
+    setRecActive(true);
   }, []);
 
   const exitRecording = useCallback(() => {
@@ -1638,14 +1621,10 @@ export function VideoWall() {
         const contentPlaying = (hasHtml && !htmlPaused) || videosPlaying;
         // 停顿剪辑：暂停时同步 pause MediaRecorder，恢复时 resume，成片里不保留冻结段
         if (trimPauses) {
-          const rec = recorderRef.current;
-          if (rec?.state === 'recording' && contentPlaying) {
-            rec.pause();
-            setRecPaused(true);
-          } else if (rec?.state === 'paused' && !contentPlaying) {
-            rec.resume();
-            setRecPaused(false);
-          }
+          const session = recSessionRef.current;
+          const action = shouldToggleRecorderPause(session?.state ?? 'inactive', contentPlaying);
+          if (action === 'pause' && session?.pause()) setRecPaused(true);
+          else if (action === 'resume' && session?.resume()) setRecPaused(false);
         }
         if (htmlPaused) handleHtmlResume();
         else handleHtmlPause();
