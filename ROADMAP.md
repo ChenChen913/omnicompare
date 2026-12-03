@@ -61,7 +61,7 @@
 
 ### [ ] A1 真实服务器部署
 
-- **动机**：Dockerfile / docker-compose / .dockerignore 已验证构建但没部署过；「换设备不丢」的核心卖点需要一个真实在线的服务端。
+- **动机**：Dockerfile / docker-compose / .dockerignore 已在本地完成镜像构建、容器运行、健康检查与卷持久化验证，但还没有部署到真实服务器；「换设备不丢」的核心卖点需要一个真实在线的服务端。
 - **任务**：
   1. 确定部署目标（云服务器 / 家内 NAS / 内网主机，见第 13 节待拍板项）
   2. 服务器安装 Docker + Compose，`git clone` → `docker compose up -d --build`
@@ -77,7 +77,7 @@
   1. 应用内置单用户访问密码：`OMNI_ACCESS_PASSWORD`（空 = 关闭，本地体验不变）
   2. HMAC 签名会话 + HttpOnly/SameSite=Lax Cookie（HTTPS 加 Secure），默认 30 天，改密码即全失效
   3. 全部业务 API 在 `resolveProjectParam` / `resolveProjectId` 内统一 `requireAuth`，页面在 server component 重定向；登录失败按 IP 限流，写请求校验同源 `Origin`
-  4. 公开端点仅有 `/api`、`/api/auth/*`、`/api/files/*`、`/api/bundles/*`（后两者是 UUID 能力 URL，见 PROJECT.md 4.7）
+  4. 完全公开端点仅有 `/api`、`/api/auth/*`；`/api/files/*` 与 `/api/bundles/*` 需要会话 Cookie 或只读内容令牌（`?ct=` / `/_c/<token>/`），见 PROJECT.md 4.7
 - **验收**：未登录访问页面 3xx → `/login`，业务 API 401，跨站写 403，连续失败 429，文件/资源包无令牌 401；`scripts/api-auth-test.mjs` 38 项通过。
 - **仍未做**：反向代理层的 IP 白名单/Tailscale、上传限速、多用户与角色（F2）。公网部署仍建议叠加 HTTPS + 白名单。
 
