@@ -200,7 +200,7 @@ Once enabled:
 - Unauthenticated page loads redirect (302) to `/login`; business APIs return 401. Enforcement is **server-side**, not hidden buttons.
 - The session cookie is `HttpOnly` + `SameSite=Lax` + `Path=/`, gains `Secure` under HTTPS, and lasts 30 days by default.
 - Failed logins are rate-limited (8 per 10 minutes); cross-site `Origin` on writes is rejected with 403.
-- **Changing the password logs everyone out**: the signing key mixes the password *and* `OMNI_SESSION_SECRET`, so changing either invalidates all sessions and content URLs immediately (upgrading to v0.4 requires one fresh login).
+- **Changing the password logs everyone out**: the signing key mixes the password *and* `OMNI_SESSION_SECRET`, so changing either invalidates all sessions and content URLs immediately (the token version moved from v1 to v2 in this round, so upgrading requires one fresh login).
 - Sign out from the top-right badge (only shown when auth is enabled).
 
 **Security model boundaries** (please read):

@@ -471,12 +471,21 @@ node scripts/api-regression-test.mjs http://127.0.0.1:3100
 # 备份与数据一致性（41 项）：导出→导入还原、路径穿越拒绝、非法 zip、清单损坏保护、实例备份/恢复
 OMNI_DATA_DIR=/tmp/omni-test node scripts/api-backup-test.mjs http://127.0.0.1:3100
 
-# 访问控制（40 项）：未登录 401/3xx、Cookie 属性、错误密码、跨站 Origin、限流、登出、文件/资源包令牌
-OMNI_ACCESS_PASSWORD=test-pass-12345 OMNI_DATA_DIR=/tmp/omni-auth PORT=3101 node .next/standalone/server.js
-node scripts/api-auth-test.mjs http://127.0.0.1:3101 test-pass-12345
+# 访问控制（46 项）：未登录 401/3xx、Cookie 属性、错误密码、跨站 Origin、限流（伪造 XFF / 代理层数）、
+# 登出、文件/资源包令牌与只读边界、Referrer-Policy
+OMNI_ACCESS_PASSWORD=test-pass-12345 OMNI_TRUST_PROXY=1 OMNI_DATA_DIR=/tmp/omni-auth PORT=3101 node .next/standalone/server.js
+node scripts/api-auth-test.mjs http://127.0.0.1:3101 test-pass-12345 --trust-proxy=1
 
-# 本地/CI UI 冒烟（88 项：设置弹窗 + 矩阵/逐个视频/动效菜单与速度滑块 + 移动端；CI 用 Chrome headless；第三个参数传密码可测鉴权实例）
+# 会话与内容令牌轮换（17 项）：只改密码 / 密码+Secret / 只改 Secret 三种组合（自起停实例）
+node scripts/api-session-rotation-test.mjs
+
+# 本地/CI UI 冒烟（97 项：设置弹窗 + 矩阵/逐个视频/动效菜单与速度滑块 + 评测汇总 + 大屏画框 + 移动端；
+# CI 用 Chrome headless；第三个参数传密码可测鉴权实例）
 node scripts/ui-smoke-test.mjs http://127.0.0.1:3100
+
+# 纯函数单测：评测统计口径（36 项）+ 限流 IP 解析（18 项），bun 直跑 .ts
+bun scripts/eval-stats-test.mjs
+bun scripts/client-ip-test.mjs
 ```
 
 CI 五个 job：`quality`（typecheck + lint + build）、`regression`（隔离数据目录跑回归 + 备份）、`security`（带密码启动 standalone 跑鉴权）、`docker`（校验 compose + 构建镜像）、`ui`（Chrome headless 跑 CDP UI 冒烟）。
