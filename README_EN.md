@@ -274,7 +274,7 @@ node scripts/api-regression-test.mjs
 # Backup / restore / data consistency (41 assertions)
 OMNI_DATA_DIR=/tmp/omni-test node scripts/api-backup-test.mjs http://localhost:3000
 
-# Access control (38 assertions): start a second instance with a password
+# Access control (39 assertions): start a second instance with a password
 OMNI_ACCESS_PASSWORD=test-pass-12345 OMNI_DATA_DIR=/tmp/omni-auth PORT=3101 node .next/standalone/server.js
 node scripts/api-auth-test.mjs http://127.0.0.1:3101 test-pass-12345
 

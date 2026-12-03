@@ -163,6 +163,12 @@ async function main() {
         `/api/files/${encodeURIComponent(imageName)}?ct=${encodeURIComponent(contentToken)}`,
       );
       check('URL 内容令牌读取文件 → 200', viaToken.status === 200, `实际 ${viaToken.status}`);
+      const ranged = await req(
+        'GET',
+        `/api/files/${encodeURIComponent(imageName)}?ct=${encodeURIComponent(contentToken)}`,
+        { headers: { Range: 'bytes=0-3' } },
+      );
+      check('内容令牌 + Range → 206', ranged.status === 206, `实际 ${ranged.status}`);
       const badToken = await req(
         'GET',
         `/api/files/${encodeURIComponent(imageName)}?ct=forged`,
