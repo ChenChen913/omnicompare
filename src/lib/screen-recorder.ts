@@ -106,12 +106,12 @@ export interface CreatedRecorder {
   meta: RecorderMeta;
 }
 
-/** 目标码率：H.264 硬件编码器实际会明显高于目标，所以按 0.12 bpp 给；
- *  VP9 实际只有目标的 30–50%，按 0.25 bpp 给。 */
+/** 目标码率：H.264 硬件编码器实际输出通常高于目标，所以按 0.20 bit/像素/帧 给；
+ *  VP9 实际只有目标的 30–50%，按 0.25 给。下限 20Mbps、上限 H.264 50Mbps / VP9 80Mbps。 */
 export function recordingBitrate(width: number, height: number, fps: number, mimeType: string): number {
   const isMp4 = mimeType.includes('mp4') || mimeType.includes('avc1');
   const bpp = isMp4 ? 0.2 : 0.25;
-  const min = isMp4 ? 20_000_000 : 20_000_000;
+  const min = 20_000_000;
   const max = isMp4 ? 50_000_000 : 80_000_000;
   return Math.round(Math.min(max, Math.max(min, width * height * fps * bpp)));
 }

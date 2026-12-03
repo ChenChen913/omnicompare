@@ -25,6 +25,10 @@ const noStore = {
 } as const;
 
 export async function PATCH(req: NextRequest) {
+  // 鉴权先于解析请求体：未登录/内容令牌请求不应触发 JSON 解析（也避免 400/401 语义混淆）
+  const p = await resolveProjectParam(req);
+  if (p.error) return p.error;
+
   const body = (await req.json().catch(() => null)) as
     | { count?: unknown; rows?: unknown; cols?: unknown; layout?: unknown }
     | null;
@@ -54,9 +58,6 @@ export async function PATCH(req: NextRequest) {
       { status: 400, headers: noStore },
     );
   }
-
-  const p = await resolveProjectParam(req);
-  if (p.error) return p.error;
 
   return withManifestLock(p.id, async () => {
     const current = await readManifest(p.id);

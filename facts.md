@@ -18,8 +18,11 @@
 7. **测试命令**：
    - `node scripts/api-regression-test.mjs` — 零外部依赖，67 项断言（总数恒定，不随环境漂移）
    - `node scripts/api-backup-test.mjs` — 41 项，备份/恢复/清单损坏/路径穿越
-   - `node scripts/api-auth-test.mjs` — 40 项，访问控制与内容令牌（需带密码实例）
-   - `node scripts/ui-smoke-test.mjs` — 88 项，Edge/Chrome CDP UI 冒烟（设置弹窗 + 矩阵/逐个视频 + 动效菜单与速度滑块 + 移动端；CI 用 headless Chrome）
+   - `node scripts/api-auth-test.mjs` — 46 项，访问控制、内容令牌只读边界、转发头伪造与限流（需带密码实例，`--trust-proxy=N` 需与服务端一致）
+   - `node scripts/api-session-rotation-test.mjs` — 17 项，改密码 / 改 Secret 后旧会话与内容令牌的失效矩阵（自起停 standalone 实例）
+   - `bun scripts/eval-stats-test.mjs` — 36 项，评测汇总统计口径单元测试（Node 不能直接 import .ts，用 bun）
+   - `bun scripts/client-ip-test.mjs` — 18 项，登录限流 IP 解析（伪造 XFF / 代理层数）
+   - `node scripts/ui-smoke-test.mjs` — 97 项，Edge/Chrome CDP UI 冒烟（设置弹窗 + 矩阵/逐个视频 + 动效菜单与速度滑块 + 评测汇总统计 + 大屏画框 + 移动端；CI 用 headless Chrome）
    - `bash scripts/api-adversarial-test.sh`、`bash scripts/api-v2-smoke-test.sh` — 需 curl + jq + python3
 8. **仓库规模**：
    - `node -e "..."`（统计 `src` 下 .ts/.tsx/.mjs）→ 文件数与行数以当前工作区为准（2026-12 新增鉴权/备份/评测模块后已增长）
@@ -44,8 +47,9 @@
     | 变量 | 必填 | 默认值 | 说明 | 来源 |
     |---|---|---|---|---|
     | `OMNI_ACCESS_PASSWORD` | 否 | 空（关闭鉴权） | 访问密码；设置后页面与写接口要求登录 | `src/lib/auth.ts` |
-    | `OMNI_SESSION_SECRET` | 否 | 由密码派生 | 会话签名密钥 | `src/lib/auth.ts` |
-    | `OMNI_SESSION_DAYS` | 否 | `30` | 会话有效期（1–365 天） | `src/lib/auth.ts` |
+    | `OMNI_SESSION_SECRET` | 否 | 空 | 额外会话签名材料；与访问密码同时入钥，任一变化即全部会话失效 | `src/lib/auth.ts` |
+    | `OMNI_SESSION_DAYS` | 否 | `30` | 会话与内容令牌有效期（1–365 天） | `src/lib/auth.ts` |
+    | `OMNI_TRUST_PROXY` | 否 | `0` | 可信反向代理层数；0 = 不采信 XFF，限流全局单桶 | `src/lib/client-ip.ts` |
     | `OMNI_DATA_DIR` | 否 | `<项目根>/data` | 数据目录 | `src/lib/project-store.ts` |
     | `OMNI_IMPORT_MAX_BYTES` | 否 | `4294967296`（4GB） | 备份导入总量上限 | `src/lib/backup.ts` |
     | `PORT` | 否 | `3000` | 生产监听端口 | `package.json` start 脚本；`Dockerfile` |

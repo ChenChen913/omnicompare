@@ -58,7 +58,7 @@ renamed once images and HTML pages joined videos.
 - **Model icons matched from the title**: ships 17 vendor icons (DeepSeek, ChatGPT, Claude, Gemini, Qwen, Kimi, Doubao, Hunyuan, ERNIE, Xiaomi MiMo, Zhipu GLM, MiniMax, StepFun, iFlytek Spark, Mistral, Meta Llama, Grok). Type a model name into the title and the matching icon is filled in to its left; changing the title to another vendor swaps the icon. Chinese names, English names, model families, and community nicknames (e.g. "大肥鱼" for DeepSeek, "羊驼" for Llama) all match, and case, spaces, dashes, full-width characters, punctuation, and emoji are ignored. Icons you uploaded or removed by hand are never overwritten; the icon menu offers "Match from title" to re-run detection at any time.
 - **Batch playback**: play-all / pause / loop / global mute / playback rate. Pure-HTML projects have no playback semantics, so the primary action becomes "Refresh all". In Focus mode, Space / F toggles one-key playback (videos and BGM rewind together and start in sync) ⇄ pause-all — no mouse on screen while recording. The "Play" menu also offers "Reset all (paused)" / "Reset all (playing)": videos rewind to 0, pages reload, BGM rewinds (R key = reset paused in Focus mode).
 - **Background music**: one project-level BGM track, supporting MP3 / WAV / FLAC / M4A / AAC / OGG (≤50MB each). Upload it from the "Music" button in the top bar (a status dot appears once set; clicking again replaces it); volume and removal live in the Background music section of the "Play" panel, stored per project. Focus mode adds a one-click "loop from the start" button in the bottom-right corner: videos and the music rewind together, start in sync, and loop — built for screen recording.
-- **Auto-fit viewport**: in matrix mode, when the wall grows taller than the viewport, it scales down proportionally until everything fits on screen (screenshots and recordings capture it all); always on in Focus mode. The one-by-one player uses the same project frame ratio as the matrix so every video keeps the same frame size; the current letterbox fill (black bars or blur) applies, the model badge is pinned to the frame's top-left (including the filled area, white background and black text), and playback controls stay fixed below the frame. It starts paused: click play or press Space; a motion menu in the control bar offers slide-in from the right, slide-in from below, zoom, fade and off, while a speed button opens a slider for 0.5×–2× (default 0.75×); it is not part of matrix measurement.
+- **Auto-fit viewport**: in matrix mode, when the wall grows taller than the viewport, it scales down proportionally until everything fits on screen (screenshots and recordings capture it all); always on in Focus mode. The one-by-one player uses the same project frame ratio as the matrix, fills the available viewport height and derives width from the ratio (no fixed width cap, so 2K/4K screens are no longer clamped at 1280px); every video keeps the same frame size, the current letterbox fill (black bars or blur) applies, the model badge is pinned to the frame's top-left (including the filled area, white background and black text), and playback controls stay fixed below the frame. It starts paused: click play or press Space; a motion menu in the control bar offers slide-in from the right, slide-in from below, zoom, fade and off, while a speed button opens a slider for 0.5×–2× (default 0.75×); it is not part of matrix measurement.
 - **Recommended recording sizes**: keep all videos in one project at the same size when possible. For 16:9 landscape, prefer **1920×1080** (2560×1440 / 3840×2160 also work); for 21:9 use 2560×1080 or 3440×1440; for 9:16 portrait use 1080×1920, 4:5 use 1080×1350, and 1:1 use 1080×1080. Mixed ratios are padded with the current fill setting and never stretched.
 - **Two Focus-mode layouts**: the default matrix keeps multiple results side by side; the bottom-right "Single" switch plays videos one at a time in current matrix order. It starts paused and can begin from a click on the picture / play button or the Space key, with auto-advance, previous / next, pause / resume, index and a continuous-play toggle. The queue is derived from the current matrix order and contains videos only; each file is played directly with no transcode or composition, and the last video stops on its end frame instead of looping. If playback is blocked, a "Click to play" prompt appears. Intended for recording each result large with an external screen recorder.
 - **Persistent top-bar settings modals**: Layout, Playback, Title, Fill and Watermark share one centered modal at a time. Close it with the top-right X, a click on the surrounding overlay, or Esc. Toggling a switch or changing size, weight, color, speed or volume no longer closes it. On narrow screens the modal stays inside the viewport and its body scrolls.
@@ -114,8 +114,9 @@ The server reads the following environment variables (all optional; without them
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `OMNI_ACCESS_PASSWORD` | No | empty (auth off) | Access password. When set, the page and all write APIs require login. Always set it on a public deployment |
-| `OMNI_SESSION_SECRET` | No | derived from the password | Session signing key; changing the password invalidates existing sessions |
-| `OMNI_SESSION_DAYS` | No | `30` | Session lifetime in days (1–365) |
+| `OMNI_SESSION_SECRET` | No | empty | Extra session signing material. The key is H(password + this value), so **changing either one immediately invalidates every old session and content token** |
+| `OMNI_SESSION_DAYS` | No | `30` | Session and content-token lifetime in days (1–365) |
+| `OMNI_TRUST_PROXY` | No | `0` (forwarded headers ignored) | Number of trusted reverse-proxy hops: `1` for Nginx/Caddy, `2` for Cloudflare + Nginx. Login rate limiting is per real IP only when this is set |
 | `OMNI_DATA_DIR` | No | `<repo>/data` | Data directory; `/app/data` in Docker |
 | `OMNI_IMPORT_MAX_BYTES` | No | `4294967296` (4GB) | Import archive size cap; the reverse proxy's `client_max_body_size` must be at least this |
 | `PORT` | No | `3000` | Production listen port |
@@ -198,8 +199,8 @@ Once enabled:
 
 - Unauthenticated page loads redirect (302) to `/login`; business APIs return 401. Enforcement is **server-side**, not hidden buttons.
 - The session cookie is `HttpOnly` + `SameSite=Lax` + `Path=/`, gains `Secure` under HTTPS, and lasts 30 days by default.
-- Failed logins are rate-limited per IP (8 per 10 minutes); cross-site `Origin` on writes is rejected with 403.
-- Changing `OMNI_ACCESS_PASSWORD` invalidates every session; `OMNI_SESSION_SECRET` rotates the signing key separately.
+- Failed logins are rate-limited (8 per 10 minutes); cross-site `Origin` on writes is rejected with 403.
+- **Changing the password logs everyone out**: the signing key mixes the password *and* `OMNI_SESSION_SECRET`, so changing either invalidates all sessions and content URLs immediately (upgrading to v0.4 requires one fresh login).
 - Sign out from the top-right badge (only shown when auth is enabled).
 
 **Security model boundaries** (please read):
@@ -207,16 +208,40 @@ Once enabled:
 - This is a single-user tool, not multi-tenant: once logged in, you own all data.
 - `/api/files/*` and `/api/bundles/*` are protected too: either the session cookie or a URL content token
   (`?ct=` / `/_c/<token>/`) must be present. Tokens are server-signed, expire with the session, and only grant reads —
-  never writes. Sandboxed iframes cannot send cookies, so media and bundle URLs must carry the token. Do not share
-  tokenized URLs publicly.
+  never writes (covered by negative tests). Sandboxed iframes cannot send cookies, so media and bundle URLs must carry
+  the token. **A tokenized URL is a read-only credential: do not share it publicly.**
 - The content token is readable by JavaScript (`omnicompare_content` cookie) so the UI can build media URLs. It does not
-  replace the session; logout or a password change invalidates it. If browser-extension exposure matters, use shorter
-  sessions and sign out when done.
-- Logout only clears the browser cookie (stateless sessions); a copied cookie/token stays valid until it expires. Change
-  the password if you suspect leakage.
+  replace the session, and it dies immediately when the password or `OMNI_SESSION_SECRET` changes.
+- Tokens live in URLs and may reach browser history or proxy logs; responses send `Referrer-Policy: no-referrer` to stop
+  a second leak through the Referer header.
+- Logout only clears the browser cookie (stateless tokens, no server-side session table); a copied cookie/URL stays valid
+  until it expires. Rotate the password or secret to revoke immediately.
 - The reverse proxy's `client_max_body_size` must cover 200MB uploads and `OMNI_IMPORT_MAX_BYTES` for restores.
 - Still put HTTPS and (ideally) IP allowlisting/rate limits in front of it as defense in depth. `public/robots.txt`
   disallows all crawlers by default.
+
+### Reverse proxy: client IP and rate limiting
+
+`X-Forwarded-For` / `X-Real-IP` are headers **the client can send itself**. This project does not guess; the operator
+declares the trust boundary:
+
+| Deployment | Setting | Rate-limit behaviour |
+|---|---|---|
+| `bun run start` / Docker port published directly | unset (default) | Forwarded headers ignored; all requests share one bucket, so spoofing XFF buys nothing |
+| Nginx / Caddy in front | `OMNI_TRUST_PROXY=1` | Uses the **last** XFF entry (the address the proxy appended); forged entries on the left are ignored |
+| Cloudflare + Nginx | `OMNI_TRUST_PROXY=2` | Uses the second-to-last entry |
+
+Two rules of thumb:
+
+1. Never trust the leftmost entry: nginx's default `$proxy_add_x_forwarded_for` keeps whatever the client sent, so the
+   leftmost value is always attacker-controlled. This project reads N entries from the right.
+2. Match the hop count to the real chain. Too many hops picks up a forged entry; too few lumps every user under the
+   proxy's IP.
+
+### Startup self-check
+
+In production without `OMNI_ACCESS_PASSWORD`, the server prints a prominent warning (listen address, risk, how to fix).
+Passwords shorter than 8 characters also warn. Local development (`NODE_ENV=development`) stays quiet.
 
 ## Project structure
 
@@ -245,8 +270,10 @@ src/
 └── lib/
     ├── types.ts                  # Shared constants, types, and pure helpers
     ├── auth.ts                   # Single-user auth: session signing, cookies, rate limit, origin check
+    ├── client-ip.ts              # Rate-limit IP resolution: XFF entry N-from-the-right, per OMNI_TRUST_PROXY
     ├── backup.ts                 # Project/instance backup: streaming export, validated import
     ├── eval.ts                   # Evaluation validation, normalization, merge
+    ├── eval-stats.ts             # Evaluation summary stats (pure): model grouping, independent samples, CSV
     ├── project-store.ts          # v2 storage core: project lock, atomic writes, streaming unzip
     ├── video-store.ts            # v1 compatibility facade
     ├── v1-project-param.ts       # v1 ?project= resolution (with auth)
@@ -278,9 +305,25 @@ node scripts/api-regression-test.mjs
 # Backup / restore / data consistency (41 assertions)
 OMNI_DATA_DIR=/tmp/omni-test node scripts/api-backup-test.mjs http://localhost:3000
 
-# Access control (40 assertions): start a second instance with a password
-OMNI_ACCESS_PASSWORD=test-pass-12345 OMNI_DATA_DIR=/tmp/omni-auth PORT=3101 node .next/standalone/server.js
-node scripts/api-auth-test.mjs http://127.0.0.1:3101 test-pass-12345
+# Evaluation summary statistics (36 assertions, pure functions; bun runs the .ts module)
+bun scripts/eval-stats-test.mjs
+
+# Rate-limit IP resolution (18 assertions): forwarded headers ignored by default,
+# forged left-hand entries dropped, proxy hop parsing
+bun scripts/client-ip-test.mjs
+
+# Access control (46 assertions): start a second instance with a password.
+# --trust-proxy must match the server's OMNI_TRUST_PROXY.
+OMNI_ACCESS_PASSWORD=test-pass-12345 OMNI_TRUST_PROXY=1 OMNI_DATA_DIR=/tmp/omni-auth PORT=3101 node .next/standalone/server.js
+node scripts/api-auth-test.mjs http://127.0.0.1:3101 test-pass-12345 --trust-proxy=1
+
+# Password / secret rotation invalidates old sessions and content tokens (17 assertions;
+# starts and restarts its own instances, requires `bun run build` first)
+node scripts/api-session-rotation-test.mjs
+
+# UI smoke (97 assertions): settings dialogs, matrix and single-video modes, evaluation summary
+# numbers, large-viewport frame, motion menu and speed slider, mobile; needs Edge/Chrome
+node scripts/ui-smoke-test.mjs http://127.0.0.1:3101 test-pass-12345
 
 # Dead-code scan: lists unreachable modules from the import graph
 bun run scripts/find-dead-code.mjs
@@ -348,7 +391,11 @@ so it never drifts silently). For production, use `PORT=8080 bun run start`.
 
 - **Single-instance only**: the storage layer is local files plus an in-process promise lock. Multiple processes or replicas sharing one `data/` directory will corrupt consistency. Scaling horizontally requires file locks or a database, which is out of scope.
 - **Single user**: there is one access password, with no users, roles, or per-project isolation.
-- **Content URLs are unauthenticated**: `/api/files/*` and `/api/bundles/*` rely on random UUIDs as capability URLs (see "Security model boundaries").
+- **Content URLs require credentials**: with a password set, `/api/files/*` and `/api/bundles/*` need either the session
+  cookie or a content token (`?ct=` / `/_c/<token>/`). File names are random UUIDs, but **a tokenized URL is itself a
+  read-only credential** — sharing it shares the content.
+- **Stateless tokens cannot be revoked individually**: there is no server-side session table, so logout only clears your
+  cookie. Rotate the password or `OMNI_SESSION_SECRET` to kill links that leaked.
 - **No resumable or deduplicated uploads**: uploads are whole-body FormData requests, so large videos are bounded by the server body limit (Next has none by default, but reverse proxies usually do, for example nginx's `client_max_body_size`).
 - **No "import from URL"**: it needs SSRF, private-network, redirect, and oversized-download defenses; the security cost outweighs the benefit, so it is deliberately not implemented.
 - **No cross-browser test matrix**: the UI uses newer CSS features such as `aspect-ratio`, `scrollbar-gutter`, and `100dvh`. Recent versions of Chrome / Edge / Safari / Firefox are recommended.

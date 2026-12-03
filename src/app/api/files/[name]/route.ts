@@ -102,6 +102,9 @@ export async function GET(
       ? sandboxHeaders['Content-Type']
       : mimeFromExt(name),
     'Accept-Ranges': 'bytes',
+    // 内容 URL 里可能带 `?ct=` 只读令牌：禁止把完整 URL 作为 Referer 发给第三方。
+    // （沙箱响应头里已有同名头，这里是给视频/图片等普通资产补上。）
+    'Referrer-Policy': 'no-referrer',
     // 沙箱 iframe 是 opaque origin：页面内的 fetch/XHR 到本站都算跨源，
     // 没有这个头，bundle 里的 JSON / GLTF / 贴图一律读不到。
     'Access-Control-Allow-Origin': '*',

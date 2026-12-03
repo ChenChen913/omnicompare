@@ -23,14 +23,15 @@ function badRequest(message: string) {
 }
 
 export async function PATCH(req: NextRequest) {
+  // 鉴权先于解析请求体（未登录不应触发 JSON 解析；评价顺序也统一为 401 优先）
+  const p = await resolveProjectParam(req);
+  if (p.error) return p.error;
+
   const body = (await req.json().catch(() => null)) as { order?: unknown } | null;
   if (!body || !Array.isArray(body.order)) {
     return badRequest('请求体需为 { order: number[] }');
   }
   const order = body.order;
-
-  const p = await resolveProjectParam(req);
-  if (p.error) return p.error;
 
   return withProjectLock(p.id, async () => {
     const project = await readProject(p.id);

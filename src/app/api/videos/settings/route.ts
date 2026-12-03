@@ -25,15 +25,16 @@ function badRequest(message: string) {
 }
 
 export async function PATCH(req: NextRequest) {
+  // 鉴权先于解析请求体：未登录/内容令牌请求不应触发 JSON 解析
+  const p = await resolveProjectParam(req);
+  if (p.error) return p.error;
+
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body) return badRequest('请求体格式错误');
 
   const parsed = parseSettingsPatch(body);
   if ('error' in parsed) return badRequest(parsed.error);
   const { patch, clearCustomRatio } = parsed;
-
-  const p = await resolveProjectParam(req);
-  if (p.error) return p.error;
 
   return withProjectLock(p.id, async () => {
     // readProject 内部已保证默认项目的幂等迁移，这里无需重复调用

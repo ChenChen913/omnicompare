@@ -7,27 +7,33 @@
  *
  * 安全设计（不用前端登录页伪装鉴权）：
  * - 会话 Cookie：HttpOnly + SameSite=Lax + Path=/ + （HTTPS 时）Secure，30 天有效
- * - 令牌 = `v1.<签发秒>.<HMAC-SHA256(签发秒)>`，签名密钥由密码派生
- *   （可选 `OMNI_SESSION_SECRET` 覆盖）；改密码即让全部旧会话失效
+ * - 令牌 = `v2.<签发秒>.<HMAC-SHA256(签发秒)>`
+ * - 签名密钥同时混入**访问密码**与环境变量 `OMNI_SESSION_SECRET`：
+ *   两者任一变化都会轮换密钥 → 全部旧会话与旧内容令牌立即失效。
+ *   （历史缺陷：曾经「设置 Secret 后优先用它、忽略密码」，于是只改密码不踢会话。）
  * - 所有受保护接口在**服务端**校验（见 requireAuth 的调用点），前端隐藏按钮不算防护
- * - 登录失败按 IP 限流（进程内，单实例部署与现有存储模型一致）
+ * - 登录失败限流：默认全局单桶；`OMNI_TRUST_PROXY` 显式声明代理层数后才按真实 IP 分桶
+ *   （XFF/X-Real-IP 客户端可伪造，见 lib/client-ip.ts）
  * - SameSite=Lax 已阻断跨站携带 Cookie 的写请求；requireAuth 额外校验 Origin 作为纵深防御
  *
  * 未保护项（有意为之）：`/api/files/*` 与 `/api/bundles/*` 是内容文件的直链，
  * 文件名为随机 UUID（不可枚举）。为避免「项目受保护但文件直链裸奔」，
  * 启用鉴权后会同时下发一个 JS 可读的内容令牌：
  * - 文件 URL 追加 `?ct=`；资源包用路径前缀 `/_c/<token>/`，包内相对资源自动继承
- * - 令牌只用于读取内容，不能调用写接口；有效期与会话一致，改密码即失效
+ * - 令牌只用于读取内容，不能调用写接口；有效期与会话一致，改密码/改 Secret 即失效
  * - 沙箱 iframe 是不透明源、拿不到 Cookie，因此必须走 URL 令牌而不是依赖登录态
+ * - 无状态设计边界：登出只清 Cookie，不吊销已复制的令牌；需要立即吊销请轮换密码/Secret
  */
 import { createHash, createHmac, timingSafeEqual } from 'crypto';
 import { cookies } from 'next/headers';
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveClientIp, trustedProxyHops } from './client-ip';
 
 export const SESSION_COOKIE = 'omnicompare_session';
 /** 内容只读令牌：JS 需要读取它拼到文件/资源包 URL 上；不能用于任何写接口 */
 export const CONTENT_COOKIE = 'omnicompare_content';
-const CONTENT_PREFIX = 'c1';
+const SESSION_PREFIX = 'v2';
+const CONTENT_PREFIX = 'c2';
 
 /** 会话有效期（默认 30 天，可用 OMNI_SESSION_DAYS 覆盖，限制 1-365 天） */
 function sessionMaxAgeSeconds(): number {
@@ -66,11 +72,20 @@ export function verifyPassword(input: unknown): boolean {
   return safeEqual(input, expected);
 }
 
-/** 会话签名密钥：优先 OMNI_SESSION_SECRET，否则由密码派生（改密码 = 全部会话失效） */
+/**
+ * 会话签名密钥：**同时**混入访问密码与 OMNI_SESSION_SECRET。
+ *
+ * 为什么不是「Secret 优先、否则用密码」：那样一旦设置了 Secret，改密码就不再
+ * 影响签名，旧会话（以及内容令牌）会一直有效，与「改密码 = 全部下线」的承诺相反。
+ * 把两者都作为密钥材料，任一变化都会轮换密钥，语义单一、可预测：
+ *   - 只改密码 → 旧会话与内容令牌全部失效
+ *   - 只改 Secret → 同上（用于不想改密码时强制下线）
+ * 令牌版本号随之从 v1 升到 v2：升级后所有旧会话需要重新登录一次。
+ */
 function sessionKey(): Buffer {
-  const secret = process.env.OMNI_SESSION_SECRET;
-  const material = secret && secret.length > 0 ? secret : `password:${process.env.OMNI_ACCESS_PASSWORD ?? ''}`;
-  return sha256(`omnicompare-session-v1:${material}`);
+  const secret = process.env.OMNI_SESSION_SECRET ?? '';
+  const password = process.env.OMNI_ACCESS_PASSWORD ?? '';
+  return sha256(`omnicompare-session-v2:secret=${secret}:password=${password}`);
 }
 
 function sign(payload: string): string {
@@ -80,7 +95,7 @@ function sign(payload: string): string {
 /** 签发会话令牌（仅登录成功后调用） */
 export function issueSessionToken(now = Date.now()): string {
   const iat = Math.floor(now / 1000);
-  const payload = `v1.${iat}`;
+  const payload = `${SESSION_PREFIX}.${iat}`;
   return `${payload}.${sign(payload)}`;
 }
 
@@ -88,10 +103,10 @@ export function issueSessionToken(now = Date.now()): string {
 export function verifySessionToken(token: string | undefined | null, now = Date.now()): boolean {
   if (!token) return false;
   const parts = token.split('.');
-  if (parts.length !== 3 || parts[0] !== 'v1') return false;
+  if (parts.length !== 3 || parts[0] !== SESSION_PREFIX) return false;
   const [, iatRaw, sig] = parts;
   if (!/^\d{1,12}$/.test(iatRaw)) return false;
-  const expected = sign(`v1.${iatRaw}`);
+  const expected = sign(`${SESSION_PREFIX}.${iatRaw}`);
   if (!safeEqual(sig, expected)) return false;
   const iat = Number(iatRaw) * 1000;
   const age = now - iat;
@@ -115,7 +130,7 @@ export function sessionCookieOptions(req?: NextRequest) {
   };
 }
 
-/** 签发内容只读令牌；有效期与会话一致，密码/密钥变化后自动失效 */
+/** 签发内容只读令牌；有效期与会话一致，密码/Secret 变化后自动失效 */
 export function issueContentToken(now = Date.now()): string {
   const exp = Math.floor(now / 1000) + sessionMaxAgeSeconds();
   const payload = `${CONTENT_PREFIX}.${exp}`;
@@ -157,10 +172,15 @@ globalRef[THROTTLE_KEY] = attempts;
 const WINDOW_MS = 10 * 60 * 1000;
 const MAX_ATTEMPTS = 8;
 
+/**
+ * 限流用的客户端键。
+ *
+ * XFF / X-Real-IP 客户端可随意伪造，只有部署者显式声明 `OMNI_TRUST_PROXY`
+ * （信任几层代理）后才按真实 IP 分桶；否则所有请求共用一个桶。
+ * 详见 lib/client-ip.ts 的说明。
+ */
 function clientIp(req: NextRequest): string {
-  const fwd = req.headers.get('x-forwarded-for');
-  if (fwd) return fwd.split(',')[0].trim();
-  return req.headers.get('x-real-ip') ?? 'unknown';
+  return resolveClientIp(req.headers, trustedProxyHops(process.env.OMNI_TRUST_PROXY));
 }
 
 /** 记录一次失败；返回还需等待的秒数（0 = 尚未封顶） */

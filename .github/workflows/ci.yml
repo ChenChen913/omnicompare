@@ -67,6 +67,12 @@ jobs:
       - name: 接口回归测试
         run: node scripts/api-regression-test.mjs
 
+      - name: 评测统计口径单元测试
+        run: bun scripts/eval-stats-test.mjs
+
+      - name: 限流 IP 解析单元测试（伪造转发头）
+        run: bun scripts/client-ip-test.mjs
+
       - name: 备份/恢复与数据一致性测试
         env:
           OMNI_DATA_DIR: ${{ runner.temp }}/omni-data
@@ -85,6 +91,9 @@ jobs:
     runs-on: ubuntu-latest
     env:
       OMNI_ACCESS_PASSWORD: ci-test-password-9f3a
+      # 代理信任边界：CI 用 1 层反向代理语义，验证「取倒数第 1 段 + 忽略伪造左段」。
+      # 默认（不设）是全局单桶，见 src/lib/client-ip.ts。
+      OMNI_TRUST_PROXY: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -117,7 +126,11 @@ jobs:
           exit 1
 
       - name: 访问控制测试
-        run: node scripts/api-auth-test.mjs http://127.0.0.1:3101 "$OMNI_ACCESS_PASSWORD"
+        run: node scripts/api-auth-test.mjs http://127.0.0.1:3101 "$OMNI_ACCESS_PASSWORD" --trust-proxy=1
+
+      # 改密码 / 改 Session Secret 后旧会话与内容令牌必须立即失效（起停多个实例）
+      - name: 会话与内容令牌轮换测试
+        run: node scripts/api-session-rotation-test.mjs
 
       - name: 上传服务日志（失败时）
         if: failure()

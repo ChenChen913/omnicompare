@@ -50,7 +50,11 @@ for (const f of files) {
 }
 
 // 入口：src/app 下的一切（Next 的约定式路由，均可能被框架直接加载）
-const entries = files.filter((f) => relative(srcDir, f).startsWith('app' + (process.platform === 'win32' ? '\\' : '/')) || relative(srcDir, f).startsWith('app/'));
+// + src/instrumentation.ts（Next 约定的启动钩子，框架按文件名加载，没有 import 边）
+const entries = files.filter((f) => {
+  const rel = relative(srcDir, f).replace(/\\/g, '/');
+  return rel.startsWith('app/') || rel === 'instrumentation.ts';
+});
 const reachable = new Set();
 const stack = entries.map((f) => resolve(f));
 while (stack.length) {

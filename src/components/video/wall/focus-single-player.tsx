@@ -96,6 +96,13 @@ function savedMotionSpeed(): number {
 
 type VideoSlot = Slot & { video: NonNullable<Slot['video']> };
 
+/**
+ * 画框上下必须留出的高度：容器 padding（移动端 20×2 / 桌面 24×2）+ 控制条 54
+ * + 控制条与画框间距 12，再留约 76px 余量吸收滚动条、浏览器缩放与取整误差。
+ * 取「宁松不紧」：留白多一点不会出纵向滚动条，压得太紧会把控制条挤出视口。
+ */
+const FOCUS_CHROME_PX = 190;
+
 function videoKeyOf(slot: VideoSlot): string {
   return slot.video.filename;
 }
@@ -196,9 +203,10 @@ export function FocusSinglePlayer({
   /** 所有视频共用一个项目级画框比例，切换时不改变画框尺寸/控制条位置。 */
   const frameRatio = frameRatioOf(aspect, customRatio);
   const frameCss = aspectCss(aspect, customRatio);
-  /** 画框宽度只随容器/视口变化，不随单个视频原始尺寸变化；
-      高度再受视口高度约束，控制条始终紧贴画框下方。 */
-  const stageWidth = `min(100%, clamp(320px, 72vw, 1280px), calc((100dvh - 190px) * ${frameRatio}))`;
+  /** 画框高度 = 视口高度 − 上下留白（容器 padding + 控制条 + 间距 + 余量）。
+      宽度由「高度 × 画框比例」反推，再受容器宽度约束：大屏上画框会一直长到
+      高度吃满为止（历史实现额外加了 1280px 上限，导致 2K/4K 屏只能用到三分之一宽度）。 */
+  const stageWidth = `min(100%, calc(max(160px, 100dvh - ${FOCUS_CHROME_PX}px) * ${frameRatio.toFixed(6)}))`;
 
   /** 当前视频原始像素尺寸：只用于把真实画面按原始比例居中放进固定画框。 */
   const [naturalSizes, setNaturalSizes] = useState<Record<string, { width: number; height: number }>>({});

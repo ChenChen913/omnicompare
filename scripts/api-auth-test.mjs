@@ -10,12 +10,22 @@
  * - 未登录时页面重定向、业务 API 401（读写都拦）
  * - 登录失败/成功、Cookie 安全属性、登出
  * - 跨站 Origin 的写请求被 403
- * - 登录失败限流（429）
+ * - 登录失败限流（429）：按 OMNI_TRUST_PROXY 分为「全局单桶」与「按真实 IP」两种模式
+ * - 转发头伪造：轮换 X-Forwarded-For 不能换出新桶
+ * - 内容令牌只读边界：不能调用写接口、不能读业务 API
  * - 公开端点：/api 健康检查、/api/files 内容直链（能力 URL）
  * - 未授权上传在解析 multipart 之前就被拒绝
+ *
+ * 限流用例需要知道服务端配置：`--trust-proxy=<层数>`（默认 0，与服务端默认一致）。
+ * 反向代理部署请同时给服务端设 OMNI_TRUST_PROXY=1 并传 `--trust-proxy=1`。
  */
 const BASE = (process.argv[2] ?? 'http://localhost:3001').replace(/\/$/, '');
 const PASSWORD = process.argv[3] ?? process.env.OMNI_ACCESS_PASSWORD ?? '';
+const TRUST_HOPS = (() => {
+  const arg = process.argv.find((a) => a.startsWith('--trust-proxy='));
+  const n = Number(arg?.split('=')[1] ?? 0);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+})();
 import { strToU8, zipSync } from 'fflate';
 let passed = 0;
 const failures = [];
@@ -163,6 +173,11 @@ async function main() {
         `/api/files/${encodeURIComponent(imageName)}?ct=${encodeURIComponent(contentToken)}`,
       );
       check('URL 内容令牌读取文件 → 200', viaToken.status === 200, `实际 ${viaToken.status}`);
+      check(
+        '普通媒体响应禁止 Referrer 泄露内容令牌',
+        /no-referrer/.test(viaToken.headers.get('referrer-policy') ?? ''),
+        viaToken.headers.get('referrer-policy') ?? '(空)',
+      );
       const ranged = await req(
         'GET',
         `/api/files/${encodeURIComponent(imageName)}?ct=${encodeURIComponent(contentToken)}`,
@@ -242,23 +257,72 @@ async function main() {
     }
   }
 
+  section('内容令牌的只读边界');
+  {
+    const onlyContent = `omnicompare_content=${encodeURIComponent(contentToken)}`;
+    const read = await req('GET', '/api/projects', { cookie: onlyContent });
+    check('内容令牌不能读业务 API（/api/projects）', read.status === 401, `实际 ${read.status}`);
+    const write = await req('PATCH', '/api/videos/layout', {
+      cookie: onlyContent,
+      json: { count: 2, layout: 'auto' },
+    });
+    check('内容令牌不能调用写接口', write.status === 401, `实际 ${write.status}`);
+    const upload = await req('POST', '/api/videos/upload', { cookie: onlyContent });
+    check('内容令牌不能上传', upload.status === 401, `实际 ${upload.status}`);
+    const badSession = await req('GET', '/api/projects', {
+      cookie: `omnicompare_session=${encodeURIComponent(contentToken)}`,
+    });
+    check('内容令牌冒充会话 Cookie 无效', badSession.status === 401, `实际 ${badSession.status}`);
+  }
+
   section('登录失败限流');
   {
-    const ip = '203.0.113.77';
-    let last = 0;
+    // 统一构造 XFF：真实对端固定，左侧可插入伪造段、右侧补齐「外层代理」段。
+    // 服务端取的是「倒数第 N 段」（N = 可信代理层数），因此可以用同一份请求
+    // 同时验证「按真实 IP 分桶」和「左侧伪造段被忽略」。
+    const xff = (real, spoof) =>
+      [...(spoof ? [spoof] : []), real, ...Array.from({ length: Math.max(0, TRUST_HOPS - 1) }, (_, i) => `192.0.2.${i + 1}`)].join(', ');
+
+    const clientA = '203.0.113.77';
+    const rotated = [];
     for (let i = 0; i < 9; i += 1) {
-      const r = await req('POST', '/api/auth/login', {
+      rotated.push(await req('POST', '/api/auth/login', {
         json: { password: `wrong-${i}` },
-        headers: { 'x-forwarded-for': ip },
-      });
-      last = r.status;
+        headers: { 'x-forwarded-for': xff(clientA, `198.51.100.${i + 1}`) },
+      }));
     }
-    check('连续失败触发 429', last === 429, `最后一次 ${last}`);
-    const blocked = await req('POST', '/api/auth/login', {
-      json: { password: PASSWORD },
-      headers: { 'x-forwarded-for': ip },
-    });
-    check('限流期间正确密码也被拒', blocked.status === 429, `实际 ${blocked.status}`);
+    check('轮换伪造的 XFF 最左段不能绕过限流', rotated.at(-1)?.status === 429, `最后一次 ${rotated.at(-1)?.status}`);
+
+    if (TRUST_HOPS === 0) {
+      check(
+        '未声明可信代理时所有请求共用一个桶（换 IP 也拦）',
+        rotated.every((r, i) => (i < 8 ? r.status === 401 : r.status === 429)),
+        rotated.map((r) => r.status).join(','),
+      );
+      const blocked = await req('POST', '/api/auth/login', {
+        json: { password: PASSWORD },
+        headers: { 'x-forwarded-for': xff('198.51.100.200') },
+      });
+      check('未声明可信代理：限流期间正确密码也被拒', blocked.status === 429, `实际 ${blocked.status}`);
+    } else {
+      // 换一个真实对端地址应重新获得配额（证明是按 IP 分桶，而不是全局锁死）
+      const other = await req('POST', '/api/auth/login', {
+        json: { password: PASSWORD },
+        headers: { 'x-forwarded-for': xff('198.51.100.200') },
+      });
+      check('可信代理模式下：另一个真实 IP 不受牵连', other.status === 200, `实际 ${other.status}`);
+      for (let i = 0; i < 8; i += 1) {
+        await req('POST', '/api/auth/login', {
+          json: { password: `again-${i}` },
+          headers: { 'x-forwarded-for': xff('198.51.100.200') },
+        });
+      }
+      const blockedAgain = await req('POST', '/api/auth/login', {
+        json: { password: PASSWORD },
+        headers: { 'x-forwarded-for': xff('198.51.100.200') },
+      });
+      check('同一真实 IP 打满后 429', blockedAgain.status === 429, `实际 ${blockedAgain.status}`);
+    }
   }
 
   section('登出');
@@ -268,8 +332,9 @@ async function main() {
     const cleared = (out.headers.getSetCookie?.() ?? []).join(';');
     check('清除 Cookie（Max-Age=0）', /Max-Age=0/i.test(cleared), cleared);
     const after = await req('GET', '/api/projects', { cookie });
-    // 客户端应以清除后的空 Cookie 为准；这里继续用旧 Cookie，签名仍有效是预期行为。
-    check('旧 Cookie 仍受签名与有效期约束（不因登出接口本身失效）', after.status === 200 || after.status === 401);
+    // 无状态令牌的已知边界：登出只清浏览器 Cookie，不吊销已签发的令牌。
+    // 需要立即吊销请改密码 / 改 OMNI_SESSION_SECRET（会轮换签名密钥，见 session 轮换测试）。
+    check('登出后旧 Cookie 仍可读到过期（无状态令牌边界，已在文档说明）', after.status === 200, `实际 ${after.status}`);
   }
 
   console.log(`\n${failures.length === 0 ? '✅ 全部通过' : '❌ 存在失败'}：${passed} 通过 / ${failures.length} 失败`);

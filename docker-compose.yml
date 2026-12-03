@@ -16,6 +16,9 @@ services:
       - OMNI_ACCESS_PASSWORD=${OMNI_ACCESS_PASSWORD:-}
       - OMNI_SESSION_SECRET=${OMNI_SESSION_SECRET:-}
       - OMNI_SESSION_DAYS=${OMNI_SESSION_DAYS:-30}
+      # 反向代理层数：compose 端口直出保持 0；前面有 Nginx/Caddy 时设 1，
+      # Cloudflare + Nginx 设 2。转发头可伪造，未声明层数不会被采信。
+      - OMNI_TRUST_PROXY=${OMNI_TRUST_PROXY:-0}
       # 默认 /app/data（与上面的挂载点一致）；如需改路径，记得同时改 -v 的容器侧路径
       - OMNI_DATA_DIR=${OMNI_DATA_DIR:-/app/data}
     restart: unless-stopped

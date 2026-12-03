@@ -55,7 +55,7 @@ $ bun run dev
 - **标题自动匹配模型图标**：内置 17 家厂商的模型图标（DeepSeek、ChatGPT、Claude、Gemini、通义千问、Kimi、豆包、腾讯混元、文心一言、小米 MiMo、智谱 GLM、MiniMax、阶跃星辰、讯飞星火、Mistral、Meta Llama、Grok）。标题写好即自动填到卡片标题左侧，改标题换了模型会跟着换图；中文名、英文名、系列名、社区俗称（如「大肥鱼」「羊驼」）都认，大小写 / 空格 / 各式横杠 / 全角字符 / 标点 emoji 一律不敏感。手动上传或手动移除的图标不会被自动覆盖，点头像 →「根据标题自动匹配」可随时重算。
 - **批量播放控制**：同时播放 / 暂停 / 循环 / 全局静音 / 倍速。纯 HTML 项目没有播放语义，主动作自动变为「刷新全部」。专注模式下空格 / F 键一键切换：视频与背景音乐从头同步起播 ⇄ 全部暂停，录屏全程无需鼠标入镜。「播放」菜单另提供「全部归零并暂停 / 全部归零并播放」：视频进度归零、网页重新载入、背景音乐归零（专注模式下 R 键 = 归零并暂停）。
 - **背景音乐**：项目级单轨 BGM，支持 MP3 / WAV / FLAC / M4A / AAC / OGG（单个 ≤50MB）；顶栏「音乐」按钮直接上传（已设置时带状态圆点，点击即更换），音量与移除收在顶栏「播放」面板的背景音乐区，随项目保存。专注模式右下角还有一键「从头循环播放」：视频与背景音乐同步归零起播并循环，适配录屏场景。
-- **自动适配视口**：矩阵模式下整墙高度超出视口时自动等比缩小到恰好同屏（截图 / 录屏全入镜），专注模式恒定生效；逐个视频模式使用与矩阵一致的项目画框比例，所有视频同尺寸，按当前「黑边填充」设置留黑边或模糊填充，模型标识固定在画框左上角（含填充区，白底黑字），控制条固定在画框下方；进入时默认暂停，点播放 / 按空格开始，底部动效菜单提供横向滑入 / 纵向滑入 / 缩放 / 淡入 / 关闭，旁边的速度按钮可用滑块在 0.5×–2× 之间调快慢（默认 0.75×），不做矩阵测量。
+- **自动适配视口**：矩阵模式下整墙高度超出视口时自动等比缩小到恰好同屏（截图 / 录屏全入镜），专注模式恒定生效；逐个视频模式使用与矩阵一致的项目画框比例，画框高度吃满可用视口、宽度按比例反推（无固定宽度上限，2K/4K 屏不会再被 1280px 截断），所有视频同尺寸，按当前「黑边填充」设置留黑边或模糊填充，模型标识固定在画框左上角（含填充区，白底黑字），控制条固定在画框下方；进入时默认暂停，点播放 / 按空格开始，底部动效菜单提供横向滑入 / 纵向滑入 / 缩放 / 淡入 / 关闭，旁边的速度按钮可用滑块在 0.5×–2× 之间调快慢（默认 0.75×），不做矩阵测量。
 - **专注模式两种展陈**：默认矩阵同时看多个结果；右下角「逐个」让视频按当前矩阵顺序逐个播放，进入时默认暂停，支持点画面 / 播放键或空格开始、自动连播、手动上一个 / 下一个、暂停 / 继续、序号与连播开关。播放队列直接由当前矩阵顺序派生，只收视频；原始文件直连播放，不转码、不合成，最后一个播完停在结束帧不循环。播放被浏览器拦截时会给出「点击播放」入口。适合用外部录屏软件逐个录制大画面。
 - **录制尺寸建议**：同一项目四路视频尽量统一尺寸。横屏 16:9 首选 **1920×1080**（也可 2560×1440 / 3840×2160）；超宽 21:9 用 2560×1080 或 3440×1440；竖屏 9:16 用 1080×1920，4:5 用 1080×1350，1:1 用 1080×1080。混用比例时会按当前填充设置补边，不会拉伸画面。
 - **顶栏设置弹窗连续调参**：布局、播放、标题、填充、水印统一为居中弹窗，同一时间只开一个；右上角叉号或点击四周遮罩空白处关闭，Esc 也可关闭。改开关、字号、字重、颜色、倍速、音量等不会自动关闭。窄屏弹窗限制在视口内，内容区可滚动。
@@ -105,8 +105,9 @@ zip 页面包的要求：包内根级必须有 `index.html`，页面内请用相
 | 环境变量 | 必填 | 默认值 | 说明 |
 |---|---|---|---|
 | `OMNI_ACCESS_PASSWORD` | 否 | 空（关闭鉴权） | 访问密码。设置后页面与全部写接口要求登录；公网部署必须设置 |
-| `OMNI_SESSION_SECRET` | 否 | 由密码派生 | 会话签名密钥；修改密码会自动让旧会话失效 |
-| `OMNI_SESSION_DAYS` | 否 | `30` | 会话有效期（1–365 天） |
+| `OMNI_SESSION_SECRET` | 否 | 空 | 额外的会话签名材料。会话密钥 = H(访问密码 + 该值)，**任一变化都会让全部旧会话与旧内容令牌立即失效** |
+| `OMNI_SESSION_DAYS` | 否 | `30` | 会话与内容令牌有效期（1–365 天） |
+| `OMNI_TRUST_PROXY` | 否 | `0`（不信任转发头） | 反向代理层数：`1` = 前面有 1 层代理（Nginx/Caddy），`2` = 两层（Cloudflare + Nginx）。只有设置后登录限流才按真实 IP 分桶，详见下文 |
 | `OMNI_DATA_DIR` | 否 | `<项目根>/data` | 数据目录；Docker 中默认 `/app/data` |
 | `OMNI_IMPORT_MAX_BYTES` | 否 | `4294967296`（4GB） | 导入备份包体积上限；反向代理的 `client_max_body_size` 要不小于它 |
 | `PORT` | 否 | `3000` | 生产监听端口 |
@@ -184,18 +185,51 @@ OMNI_ACCESS_PASSWORD='一个至少 12 位的随机串' docker compose up -d --bu
 
 - 页面未登录会 302 到 `/login`；业务 API 返回 401（**服务端校验**，不靠前端隐藏按钮）。
 - 会话 Cookie 为 `HttpOnly` + `SameSite=Lax` + `Path=/`，HTTPS 下自动加 `Secure`；默认 30 天有效。
-- 登录失败按 IP 限流（10 分钟 8 次）；跨站 `Origin` 的写请求直接 403。
-- 修改 `OMNI_ACCESS_PASSWORD` 会让全部旧会话失效；也可设置独立的 `OMNI_SESSION_SECRET` 来单独轮换会话密钥。
+- 登录失败限流（10 分钟 8 次）；跨站 `Origin` 的写请求直接 403。
+- **改密码 = 全部下线**：会话与内容令牌的签名密钥同时混入访问密码与 `OMNI_SESSION_SECRET`，改任意一个都会让所有旧会话、旧内容 URL 立即失效（升级到 v0.4 后需重新登录一次）。
 - 退出登录在顶栏右上角（仅启用密码时出现）。
 
 **安全模型边界（请知悉）**：
 
 - 这是单用户工具，不是多租户系统：登录后即拥有全部数据权限。
-- `/api/files/*` 与 `/api/bundles/*` 也受保护：会话 Cookie 或 URL 内容令牌（`?ct=` / `/_c/<token>/`）任一有效才可读取。令牌由服务端签发、有效期与会话一致、只能读内容，不能调用写接口；沙箱 iframe 拿不到 Cookie，所以媒体/资源包 URL 必须带令牌。不要把带令牌的 URL 公开分享。
-- 内容令牌是 JS 可读的（`omnicompare_content` Cookie），用于拼媒体 URL；它不替代会话，登出或改密码即失效。若担心浏览器扩展读取，可改用短会话并及时退出。
-- 登出只清除浏览器 Cookie（无状态会话），已被复制的 Cookie/令牌在有效期内仍可用；怀疑泄露请改密码。
+- `/api/files/*` 与 `/api/bundles/*` 也受保护：会话 Cookie 或 URL 内容令牌（`?ct=` / `/_c/<token>/`）任一有效才可读取。令牌由服务端签发、有效期与会话一致、只能读内容，不能调用任何写接口（有反向测试）；沙箱 iframe 拿不到 Cookie，所以媒体/资源包 URL 必须带令牌。**带令牌的 URL 等同于只读凭证，不要公开分享**。
+- 内容令牌是 JS 可读的（`omnicompare_content` Cookie），用于拼媒体 URL；它不替代会话。改密码或改 `OMNI_SESSION_SECRET` 会让它立即失效。
+- 令牌出现在 URL 里，可能进入浏览器历史/代理日志；响应已加 `Referrer-Policy: no-referrer`，避免再通过 Referer 二次泄露。
+- 登出只清除浏览器 Cookie（无状态令牌，没有服务端会话表）：已被复制出去的 Cookie/URL 在有效期内仍可用，需要立即吊销就改密码或改 Secret。
 - 反向代理的 `client_max_body_size` 需 ≥ 200MB（单视频上限）且 ≥ `OMNI_IMPORT_MAX_BYTES`（备份导入）。
 - 仍然建议在反向代理层再加一层 HTTPS 与 IP 白名单/限速（纵深防御）。`public/robots.txt` 默认 `Disallow: /`。
+
+### 反向代理：客户端 IP 与限流
+
+`X-Forwarded-For` / `X-Real-IP` 都是**客户端可以自己发的头**。本项目不猜，由部署者声明信任边界：
+
+| 部署方式 | 设置 | 限流行为 |
+|---|---|---|
+| `bun run start` / docker 直接暴露端口 | 不设（默认） | 不信任任何转发头，所有请求共用一个桶：伪造 XFF 换不出新配额 |
+| Nginx / Caddy 反代一层 | `OMNI_TRUST_PROXY=1` | 取 XFF **倒数第 1 段**（代理追加的真实对端地址），左侧伪造段忽略 |
+| Cloudflare + Nginx 两层 | `OMNI_TRUST_PROXY=2` | 取倒数第 2 段 |
+
+注意两点：
+
+1. 不要用「最左段」：Nginx 默认 `$proxy_add_x_forwarded_for` 会原样保留客户端自带的 XFF，最左段一定是用户可控的。本项目取的是从右往左第 N 段。
+2. 层数要和真实链路一致；层数填多了会取到攻击者伪造的段，填少了会把所有用户算成代理的 IP。
+
+Nginx 最简配置（转发真实 IP + 关闭缓冲以支持大文件与 Range）：
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    client_max_body_size 5g;
+}
+```
+
+### 生产启动自检
+
+生产模式下未设置 `OMNI_ACCESS_PASSWORD` 时，启动日志会打印醒目的安全警告（监听地址、风险、修复方式）；密码短于 8 位也会提示。本地开发（`NODE_ENV=development`）不会打扰。
 
 ## 项目结构
 
@@ -263,11 +297,20 @@ node scripts/api-regression-test.mjs
 # 备份 / 恢复 / 数据一致性（41 项）；需要能直接访问测试实例的数据目录
 OMNI_DATA_DIR=/tmp/omni-test node scripts/api-backup-test.mjs http://localhost:3000
 
-# 访问控制（40 项）：需另起一个启用密码的实例
-OMNI_ACCESS_PASSWORD=test-pass-12345 OMNI_DATA_DIR=/tmp/omni-auth PORT=3101 node .next/standalone/server.js
-node scripts/api-auth-test.mjs http://127.0.0.1:3101 test-pass-12345
+# 评测汇总统计口径（36 项，纯函数；Node 不能直接 import .ts，用 bun 跑）
+bun scripts/eval-stats-test.mjs
 
-# UI 冒烟（88 项）：设置弹窗关闭/遮罩/居中、矩阵与逐个视频、动效菜单与速度滑块、移动端；需要 Edge/Chrome
+# 限流用的 IP 解析（18 项）：默认不采信转发头、伪造左段被忽略、代理层数解析
+bun scripts/client-ip-test.mjs
+
+# 访问控制（46 项）：需另起一个启用密码的实例；--trust-proxy 要与服务端 OMNI_TRUST_PROXY 一致
+OMNI_ACCESS_PASSWORD=test-pass-12345 OMNI_TRUST_PROXY=1 OMNI_DATA_DIR=/tmp/omni-auth PORT=3101 node .next/standalone/server.js
+node scripts/api-auth-test.mjs http://127.0.0.1:3101 test-pass-12345 --trust-proxy=1
+
+# 改密码 / 改 Secret 后旧会话与内容令牌必须失效（17 项；自起停实例，需先 bun run build）
+node scripts/api-session-rotation-test.mjs
+
+# UI 冒烟（97 项）：设置弹窗、矩阵与逐个视频、评测汇总统计、大屏画框、动效菜单与速度滑块、移动端；需要 Edge/Chrome
 node scripts/ui-smoke-test.mjs http://127.0.0.1:3101 test-pass-12345
 
 # 死代码体检：按 import 图列出不可达模块
@@ -327,7 +370,8 @@ A：开发用 `PORT=3001 bun run dev`（脚本会明确提示"端口取自环境
 
 - **单实例部署**：存储层是「本地文件 + 进程内 Promise 锁」，多进程/多副本共享同一 `data/` 会破坏一致性。项目明确只支持单实例；需要横向扩展得先换文件锁或数据库，这不是当前目标。
 - **单用户**：只有一层访问密码，没有多用户、角色与按项目隔离。邀请他人使用请自行评估。
-- **内容直链不鉴权**：`/api/files/*`、`/api/bundles/*` 依赖随机 UUID 作为能力 URL（原因见「安全模型边界」）。
+- **内容直链需要凭证**：`/api/files/*`、`/api/bundles/*` 在启用密码后要求会话 Cookie 或内容令牌（`?ct=` / `/_c/<token>/`）。文件名为随机 UUID，但**带令牌的 URL 本身就是只读凭证**，分享出去等于分享内容。
+- **无状态令牌无法即时吊销**：没有服务端会话表，登出只清 Cookie；要立即让已泄露的链接失效，改密码或改 `OMNI_SESSION_SECRET`。
 - **上传不支持秒传与断点续传**：FormData 整包上传，超大视频受服务器 body 上限约束（Next 默认无限制，反向代理常有限制，如 nginx 的 `client_max_body_size`）。
 - **未实现「通过 URL 导入」**：需要处理 SSRF、内网地址、恶意重定向与超大文件，安全成本高于收益，暂不做。
 - **未做跨浏览器测试矩阵**：界面用到 `aspect-ratio`、`scrollbar-gutter`、`100dvh` 等较新的 CSS 特性，建议使用近期版本的 Chrome / Edge / Safari / Firefox。

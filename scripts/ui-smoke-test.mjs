@@ -149,11 +149,16 @@ async function main() {
   });
   if (!uploaded.ok) throw new Error(`上传测试图失败：${uploaded.status}`);
   const patch = await api('PATCH', '/api/videos', {
-    json: { slot: 0, title: 'UI 冒烟模型', eval: { model: 'GPT-UI', rating: 4, prompt: '冒烟' } },
+    json: {
+      slot: 0,
+      title: 'UI 冒烟模型',
+      eval: { model: 'GPT-UI', rating: 4, durationMs: 10_000, costUSD: 0.1, prompt: '冒烟' },
+    },
   });
   if (patch.status !== 200) throw new Error(`写入评测失败：${patch.status}`);
 
-  // 第二个内容只上传、不打分：验证「部分评分」时按评分排序仍能提交完整排列
+  // 第二个内容用「小写 + 空格」的写法，验证模型名归一化合并；第三条只填耗时/成本不打分，
+  // 验证「未评分条目的耗时/成本仍计入统计」——这是本轮修复的统计口径缺陷。
   const grow = await api('PATCH', '/api/videos/layout', { json: { count: 2, layout: 'auto' } });
   if (grow.status !== 200) throw new Error(`扩容到 2 个位置失败：${grow.status}`);
   const up2 = new FormData();
@@ -166,9 +171,25 @@ async function main() {
   });
   if (!uploaded2.ok) throw new Error(`上传第二张测试图失败：${uploaded2.status}`);
   const patch2 = await api('PATCH', '/api/videos', {
-    json: { slot: 1, title: 'UI 冒烟模型 B', eval: { model: 'Claude-UI', rating: 5 } },
+    json: { slot: 1, title: 'UI 冒烟模型 B', eval: { model: 'gpt ui', rating: 5, durationMs: 20_000, costUSD: 0.2 } },
   });
   if (patch2.status !== 200) throw new Error(`写入第二条评测失败：${patch2.status}`);
+
+  const grow3 = await api('PATCH', '/api/videos/layout', { json: { count: 3, layout: 'auto' } });
+  if (grow3.status !== 200) throw new Error(`扩容到 3 个位置失败：${grow3.status}`);
+  const up3 = new FormData();
+  up3.append('file', new Blob([PNG], { type: 'image/png' }), 'pixel3.png');
+  up3.append('slot', '2');
+  const uploaded3 = await fetch(`${BASE}/api/videos/upload`, {
+    method: 'POST',
+    body: up3,
+    headers: authCookies.length ? { cookie: authCookies.join('; ') } : {},
+  });
+  if (!uploaded3.ok) throw new Error(`上传第三张测试图失败：${uploaded3.status}`);
+  const patch3 = await api('PATCH', '/api/videos', {
+    json: { slot: 2, title: 'UI 冒烟模型 C', eval: { model: 'GPT-UI', durationMs: 30_000, costUSD: 0.3 } },
+  });
+  if (patch3.status !== 200) throw new Error(`写入第三条评测失败：${patch3.status}`);
 
   const chrome = spawn(EDGE, [
     '--headless=new',
@@ -304,6 +325,21 @@ async function main() {
     await evalJs('[...document.querySelectorAll("button")].find(b=>b.textContent.includes("评测汇总"))?.click()');
     await sleep(500);
     check('评测汇总弹窗打开', await evalJs('document.body.innerText.includes("按评分排序")'));
+    // 统计口径：3 条内容 / 2 条已评分；模型名 GPT-UI 与 gpt ui 合并为一组。
+    // 平均分 4.5；平均耗时 (10+20+30)/3 = 20.0s（未评分那条也算）；
+    // 总成本 0.1+0.2+0.3 = 0.6（同样不能漏掉未评分的条目）。
+    const summaryText = await evalJs('document.body.innerText');
+    check('汇总说明给出四项样本数', /内容 3 条/.test(summaryText) && /已评分 2 条/.test(summaryText) && /有效耗时 3 条/.test(summaryText) && /有效成本 3 条/.test(summaryText), summaryText.slice(0, 200));
+    const gptCells = await evalJs(`(() => {
+      const row = [...document.querySelectorAll('table tbody tr')].find((tr) => tr.innerText.includes('GPT-UI'));
+      if (!row) return null;
+      return [...row.querySelectorAll('td')].map((td) => td.innerText.replace(/\\s+/g, ' ').trim());
+    })()`);
+    check('模型名大小写/空格归一为一组', Array.isArray(gptCells), JSON.stringify(gptCells));
+    check('组内内容 3 条 / 已评 2 条', gptCells?.[1] === '3' && gptCells?.[2] === '2', JSON.stringify(gptCells));
+    check('平均分 4.5', gptCells?.[3] === '4.5', JSON.stringify(gptCells));
+    check('平均耗时 20.0s 且样本 n=3（未评分条目计入）', gptCells?.[4] === '20.0s n=3', JSON.stringify(gptCells));
+    check('总成本 $0.6000 且样本 n=3（未评分条目计入）', gptCells?.[5] === '$0.6000 n=3', JSON.stringify(gptCells));
     await evalJs('[...document.querySelectorAll("button")].find(b=>b.textContent.includes("按评分排序"))?.click()');
     await sleep(900);
     check(
@@ -549,13 +585,42 @@ async function main() {
       };
     })()`);
     check(
-      '逐个视频缩小，不再铺满整个视口',
+      '逐个画框在视口内留边（不贴边、不出滚动条、高度接近吃满）',
       !!layoutGeometry.stage
-        && layoutGeometry.stage.width <= layoutGeometry.innerWidth * 0.8
-        && layoutGeometry.stage.height <= layoutGeometry.innerHeight * 0.8
-        && layoutGeometry.stage.width < layoutGeometry.innerWidth - 100,
+        && layoutGeometry.stage.width <= layoutGeometry.innerWidth - 24
+        && layoutGeometry.stage.height <= layoutGeometry.innerHeight - 120
+        && layoutGeometry.stage.height >= layoutGeometry.innerHeight * 0.6
+        && Math.abs(layoutGeometry.stage.width / layoutGeometry.stage.height - 16 / 9) < 0.02,
       JSON.stringify(layoutGeometry),
     );
+    check(
+      '逐个模式无纵向滚动条',
+      (await evalJs('document.documentElement.scrollHeight - document.documentElement.clientHeight')) <= 1,
+    );
+    // 大屏回归：历史实现把画框宽度钳在 1280px，1920/4K 屏只能用到一部分宽度。
+    // 现在宽度由「视口高度 × 画框比例」反推，1080p 下应明显超过 1280。
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
+    await sleep(420);
+    const bigGeometry = await evalJs(`(() => {
+      const stage = document.querySelector('[data-single-stage]')?.getBoundingClientRect();
+      const controls = document.querySelector('[data-single-controls]')?.getBoundingClientRect();
+      return stage && controls
+        ? { width: stage.width, height: stage.height, controlsBottom: controls.bottom, vw: window.innerWidth, vh: window.innerHeight,
+            scroll: document.documentElement.scrollHeight - document.documentElement.clientHeight }
+        : null;
+    })()`);
+    check(
+      '1920×1080 下画框不再被 1280px 上限截断',
+      !!bigGeometry && bigGeometry.width > 1400 && bigGeometry.width < bigGeometry.vw,
+      JSON.stringify(bigGeometry),
+    );
+    check(
+      '大屏下控制条仍在视口内、无滚动条',
+      !!bigGeometry && bigGeometry.controlsBottom <= bigGeometry.vh + 1 && bigGeometry.scroll <= 1,
+      JSON.stringify(bigGeometry),
+    );
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await sleep(350);
     check(
       '模型标识固定在画框左上角，控制条在画框下方',
       !!layoutGeometry.stage
@@ -835,7 +900,8 @@ async function main() {
         const stage = r(document.querySelector('[data-single-stage]'));
         const controls = r(document.querySelector('[data-single-controls]'));
         return !!stage && !!controls
-          && stage.width <= window.innerWidth * 0.8
+          && stage.width <= window.innerWidth - 20
+          && Math.abs(stage.width / stage.height - 16 / 9) < 0.02
           && controls.y >= stage.bottom - 1
           && controls.bottom <= window.innerHeight + 1;
       })()`),

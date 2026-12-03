@@ -102,9 +102,11 @@ src/
 └── lib/
     ├── types.ts                  # 前后端共享常量、类型与纯函数（SLOT_MAX、ASPECT_RATIOS、aspectCss…）
     ├── auth.ts                   # 单用户访问控制：HMAC 会话、Cookie、登录限流、同源校验
+    ├── client-ip.ts              # 登录限流用的 IP 解析：按 OMNI_TRUST_PROXY 声明的层数取 XFF 倒数第 N 段
     ├── backup.ts                 # 项目/实例备份：流式 ZIP 导出、校验式导入、id 与文件名重映射
     ├── backup-http.ts            # 导入请求适配：raw application/zip（首选）与 multipart
     ├── eval.ts                   # 评测字段校验、归一化、合并
+    ├── eval-stats.ts             # 评测汇总统计口径（纯函数）：分模型分组、四项独立取样、CSV 生成与注入转义
     ├── api-error.ts              # 统一错误响应（含 MANIFEST_CORRUPT 映射）
     ├── project-store.ts          # schema v2 存储核心：多项目目录、迁移、项目锁、原子写、zip 解包
     ├── video-store.ts            # v1 兼容门面：旧 /api/videos* 语义适配到默认项目（v2）
@@ -119,8 +121,11 @@ scripts/
 ├── find-dead-code.mjs            # import 图可达性分析，列出不可达模块（死代码体检）
 ├── api-regression-test.mjs       # 现行主回归套件（67 项，零依赖 node 直跑）
 ├── api-backup-test.mjs           # 备份/恢复/数据一致性（41 项，零依赖）
-├── api-auth-test.mjs             # 访问控制与内容令牌对抗（40 项，零依赖）
-├── ui-smoke-test.mjs             # 本地/CI UI 冒烟（CDP 驱动 Edge/Chrome，88 项，不依赖 Playwright）
+├── api-auth-test.mjs             # 访问控制、内容令牌只读边界与转发头伪造（46 项，零依赖）
+├── api-session-rotation-test.mjs # 改密码 / 改 Secret 后的会话与内容令牌失效矩阵（自起停实例）
+├── eval-stats-test.mjs           # 评测汇总统计口径单元测试（bun 直跑 .ts，36 项）
+├── client-ip-test.mjs            # 限流 IP 解析单元测试：伪造转发头 / 代理层数（18 项）
+├── ui-smoke-test.mjs             # 本地/CI UI 冒烟（CDP 驱动 Edge/Chrome，97 项，不依赖 Playwright）
 ├── api-adversarial-test.sh       # v1 API 对抗测试（需 curl + jq + python3）
 ├── api-v2-smoke-test.sh          # v2 API 冒烟 + 对抗测试（需 curl + jq + python3）
 ├── backup-data.sh                # 数据备份（仅需 bash + tar + coreutils）
@@ -169,6 +174,7 @@ data/                             # 运行时数据（gitignore，不入库）
 - `items[].kind`：`video | image | html`；html 另有 `status` 加载状态字段，zip 包条目 `bundle: true`
 - `items[].eval`：**全部可选**的人工评测信息。`rating` 为 1–5 整数；`prompt/pros/cons/notes` 各 ≤2000 字；`tags` ≤8 个、每个 ≤24 字；`model/modelVersion` ≤100 字；`durationMs` 为非负整数；`costUSD` 为有限非负数；`generatedAt` 为 ISO 时间。旧清单没有该字段时按「未评测」处理，读写均兼容
 - 评测的三种写入语义（`Slot.eval`）：**undefined = 不修改**、**null = 清除**、**对象 = 合并写入**（`mergeEval` 只覆盖传入键，显式 `null` 值删键）。v1/v2 路由共用 `src/lib/eval.ts` 的 `parseEvalPatch` 做严格校验
+- **汇总统计口径**（`src/lib/eval-stats.ts`，纯函数 + 单元测试）：四项统计各自独立取样，不允许「先按评分筛再统计」——平均分只对已评分条目求平均；平均耗时只对填写了 `durationMs` 的条目求平均；总成本只对填写了 `costUSD` 的条目求和；每项都带样本数。模型名按「NFKC + 小写 + 去空白/连字符/下划线/斜杠」归一后分组合并，展示名取组内最常见的原始写法，版本明细保留在组内；不引入模型库映射。平均分并列时，组内排序依次比较已评分数、内容数、名称；「最佳结果」同分取位置靠前者
 - `slotCount`：可见窗格数（v1 count 的沿用，1–12）；`layout` 可为显式行列或 `"auto"`（近方形）
 - `items[].icon / iconMode / iconPreset`：卡片图标三件套。`icon` 是文件元数据（缺省 = 未设置）；`iconMode` 记录来源——`auto`（系统按标题维护，标题换模型时跟着换）/ `manual`（用户手动上传，永不自动改）/ `off`（用户手动移除，改标题也不再自动填，允许没有 icon）；`iconPreset` 是当前自动图对应的模型 id（= `public/model-icons/[id].png` 的文件名）。三者随 v1 slot 视图透传，旧客户端可安全忽略
 - v1 兼容：`/api/videos*` 仍以 slot 位置语义工作（slot i ↔ order i），由 `video-store.ts` 门面适配；Step 5 起 slot 视图携带扩展字段 `kind`（'video' | 'html'）与 `html`（HTML 条目的文件元数据）；Step 6 起清单携带 `layoutMode`（'auto' | 'manual'）；Step 7 起 slot 携带单卡比例覆盖 `aspectRatio`、清单携带 `settings`（播放与展示设置），旧客户端可安全忽略
@@ -237,12 +243,12 @@ data/                             # 运行时数据（gitignore，不入库）
 ### 4.7 访问控制（单用户，可选）
 
 - **开关**：`OMNI_ACCESS_PASSWORD` 非空即启用；为空时所有鉴权代码短路，行为与旧版本完全一致（本地开发零门槛）
-- **会话**：`v1.<iat>.<HMAC-SHA256>`，密钥 = `sha256("omnicompare-session-v1:" + (OMNI_SESSION_SECRET || "password:" + 密码))`。改密码即让全部旧会话失效；`OMNI_SESSION_DAYS`（1–365，默认 30）控制有效期
+- **会话**：`v2.<iat>.<HMAC-SHA256>`，密钥 = `sha256("omnicompare-session-v2:secret=<OMNI_SESSION_SECRET>:password=<访问密码>")`。密码与 Secret **同时**进入密钥材料，任一变化即让全部旧会话失效；`OMNI_SESSION_DAYS`（1–365，默认 30）控制有效期。v1 → v2 升级会让旧会话全部需要重新登录一次
 - **Cookie**：`HttpOnly; SameSite=Lax; Path=/`，HTTPS 下加 `Secure`；不做 refresh 滑动续期
 - **服务端强制**：`requireAuth(req)` 被 `resolveProjectParam` / `resolveProjectId` 调用，覆盖全部业务路由；首页 `src/app/page.tsx` 是 async server component，未登录直接 `redirect('/login?next=…')`（`next` 只接受站内路径）
 - **公开端点**：`/api`（健康）、`/api/auth/*`。`/api/files/*` 与 `/api/bundles/*` 不是完全公开：需要会话 Cookie 或内容令牌（`?ct=`；资源包用 `/_c/<token>/` 路径段，包内相对资源自动继承）。原因是 HTML 沙箱 iframe 内子资源请求不带 Cookie，视频 Range 也走同一路由；令牌只读、有效期与会话一致
-- **内容令牌**：`omnicompare_content` Cookie，值 `c1.<exp>.<HMAC>`，JS 可读（前端拼 URL 需要），不参与写接口鉴权；登录/会话补发时下发，登出清除，改密码即失效。旧会话首次访问 `/api/auth/status` 会自动补发并触发一次刷新
-- **登录限流**：进程内 Map，按 IP（`x-forwarded-for` 首段）10 分钟 8 次，超限 429；多实例部署时各实例独立计数
+- **内容令牌**：`omnicompare_content` Cookie，值 `c2.<exp>.<HMAC>`，JS 可读（前端拼 URL 需要），不参与写接口鉴权（有反向测试）；登录/会话补发时下发，登出清除，改密码或改 Secret 立即失效。旧会话首次访问 `/api/auth/status` 会自动补发并触发一次刷新
+- **登录限流**：进程内 Map，10 分钟 8 次。默认（`OMNI_TRUST_PROXY` 未设）所有请求共用一个桶，**不采信任何转发头**；声明代理层数 N 后取 `X-Forwarded-For` 倒数第 N 段（客户端伪造的左段一律忽略），`X-Real-IP` 仅在 XFF 缺失时兜底。多实例部署时各实例独立计数
 - **CSRF 纵深**：写请求额外校验 `Origin`，跨站直接 403；`SameSite=Lax` 是第一道防线
 - **未做**：多用户、角色、按项目 ACL、OAuth、登出黑名单。这是单用户自托管工具的明确边界
 
@@ -309,7 +315,9 @@ docker compose logs -f           # 查看日志
 - **多阶段构建**（`Dockerfile`）：bun 安装依赖 → bun 构建 → node:24-slim 运行 standalone 产物，镜像内不含源码与依赖
 - **数据持久化**（`docker-compose.yml`）：宿主机 `./data` 挂载到容器 `/app/data`，上传的视频/图片/HTML 与清单全部落在这里——**升级镜像不丢数据，删除容器不丢数据**
 - **健康检查**：容器内每 30s 探测 `/api`（公开只读端点）；**不要**改回 `/api/videos`，启用密码后它会返回 401，容器会被误判为 unhealthy
-- **鉴权与配置**：`docker-compose.yml` 透传 `OMNI_ACCESS_PASSWORD`、`OMNI_SESSION_SECRET`、`OMNI_SESSION_DAYS`、`OMNI_DATA_DIR`、`OMNI_IMPORT_MAX_BYTES`；完整示例见 `.env.example`
+- **鉴权与配置**：`docker-compose.yml` 透传 `OMNI_ACCESS_PASSWORD`、`OMNI_SESSION_SECRET`、`OMNI_SESSION_DAYS`、`OMNI_TRUST_PROXY`、`OMNI_DATA_DIR`、`OMNI_IMPORT_MAX_BYTES`；完整示例见 `.env.example`
+- **启动自检**：`src/instrumentation.ts` 在生产模式且未设访问密码时打印安全警告（含监听地址与修复方式）；密码短于 8 位也提示。不阻断启动，保持本地零配置体验
+- **代理信任边界**：`OMNI_TRUST_PROXY` 未设时登录限流不采信 `X-Forwarded-For` / `X-Real-IP`，所有请求共用一个桶；Nginx/Caddy 一层设 `1`（取 XFF 倒数第 1 段），Cloudflare + Nginx 设 `2`
 - **单实例限制**：数据卷只能挂给一个容器；不要 `docker compose up --scale`，也不要让两个进程共享 `./data`
 - 反向代理建议：生产环境建议在前面加一层 Nginx/Caddy 做 HTTPS 与 gzip（上传大文件注意调大 `client_max_body_size`，至少 200MB；备份导入要 ≥ `OMNI_IMPORT_MAX_BYTES`）
 
@@ -503,8 +511,8 @@ bash scripts/e2e-focus-fill.sh         # 专注模式全面适配 78 项
 ## 10. 注意事项与已知限制
 
 1. **访问控制是单用户密码，不是多租户**：设置 `OMNI_ACCESS_PASSWORD` 后页面与业务 API 都要求登录（服务端校验），但登录后拥有全部数据权限；没有用户、角色、按项目 ACL。公网部署必须设密码，并建议在前面再加 HTTPS 与 IP 白名单/限速。`public/robots.txt` 默认 `Disallow: /`
-2. **内容直链不鉴权**：`/api/files/*` 与 `/api/bundles/*` 是随机 UUID 的能力 URL（HTML 沙箱 iframe 子资源不带 Cookie、视频 Range 也走这里），不要公开分享；文件名可枚举性依赖 UUID，不是权限系统
-3. **登出是无状态清 Cookie**：已复制的 Cookie 在有效期内仍有效；怀疑泄露请改密码（改密码会让全部会话失效）
+2. **内容直链需要凭证**：`/api/files/*` 与 `/api/bundles/*` 在启用密码后要求会话 Cookie 或内容令牌（HTML 沙箱 iframe 子资源不带 Cookie、视频 Range 也走这里）。带令牌的 URL 本身就是只读凭证，不要公开分享；文件名可枚举性依赖 UUID，不是权限系统
+3. **登出是无状态清 Cookie**：已复制的 Cookie / 内容 URL 在有效期内仍有效；怀疑泄露请改密码或改 `OMNI_SESSION_SECRET`（两者都会轮换签名密钥，让全部会话与令牌立即失效）
 4. **互斥锁仅单进程有效**：`withProjectLock` 是进程内 Promise 队列。多实例/多机部署会破坏一致性，需改为文件锁、Redis 锁或数据库；**本项目明确只支持单实例**
 5. **浏览器自动播放策略**：非静音的自动播放会被拦截，因此默认静音；起播动作都在用户点击之后发生
 6. **上限一览**：`MAX_FILE_SIZE`(视频 200MB)、`MAX_IMAGE_SIZE`(20MB)、`MAX_BUNDLE_SIZE`(zip 50MB)、`MAX_BUNDLE_UNCOMPRESSED`(解压后 120MB)、`MAX_BUNDLE_FILES`(300)、`SLOT_MAX`(12) 均定义在 `src/lib/types.ts`，调整后前后端自动生效；更多位数在大屏下才有意义，移动端建议 ≤ 8。

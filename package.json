@@ -26,7 +26,11 @@
     "test:icons": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-model-icons.mjs",
     "test:api": "node scripts/api-regression-test.mjs",
     "test:backup": "node scripts/api-backup-test.mjs",
-    "test:auth": "node scripts/api-auth-test.mjs"
+    "test:auth": "node scripts/api-auth-test.mjs",
+    "test:session": "node scripts/api-session-rotation-test.mjs",
+    "test:eval-stats": "bun scripts/eval-stats-test.mjs",
+    "test:client-ip": "bun scripts/client-ip-test.mjs",
+    "test:ui": "node scripts/ui-smoke-test.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

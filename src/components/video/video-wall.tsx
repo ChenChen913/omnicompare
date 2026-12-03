@@ -171,6 +171,8 @@ export function VideoWall() {
   const recRafRef = useRef<number | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recChunksRef = useRef<Blob[]>([]);
+  /** 长录制提醒定时器：分片全部留在内存里，录太久有内存压力 */
+  const recLongWarnRef = useRef<number | null>(null);
   /** 专注模式网页备场：idle（未挂载）→ loading（挂载+hold）→ playing ⇄ paused */
   const [focusStage, setFocusStage] = useState<'idle' | 'loading' | 'playing' | 'paused'>('idle');
   const [focusSuspended, setFocusSuspended] = useState(false);
@@ -1360,6 +1362,10 @@ export function VideoWall() {
     setRecActive(false);
     setRecPaused(false);
     setRecMeta(null);
+    if (recLongWarnRef.current !== null) {
+      window.clearTimeout(recLongWarnRef.current);
+      recLongWarnRef.current = null;
+    }
     if (recRafRef.current !== null) {
       cancelAnimationFrame(recRafRef.current);
       recRafRef.current = null;
@@ -1422,8 +1428,12 @@ export function VideoWall() {
     const sy = vh / Math.max(1, innerHeight);
     const cropX = Math.max(0, Math.round(rect.left * sx));
     const cropY = Math.max(0, Math.round(rect.top * sy));
-    const cropW = Math.min(vw - cropX, Math.max(2, Math.round(rect.width * sx)));
-    const cropH = Math.min(vh - cropY, Math.max(2, Math.round(rect.height * sy)));
+    // H.264 编码器要求偶数宽高（奇数尺寸在部分版本会被拒绝或自动补边），
+    // 这里向下取偶，最多丢 1px，避免成片出现黑边或编码失败。
+    const rawW = Math.min(vw - cropX, Math.round(rect.width * sx));
+    const rawH = Math.min(vh - cropY, Math.round(rect.height * sy));
+    const cropW = Math.max(2, rawW - (rawW % 2));
+    const cropH = Math.max(2, rawH - (rawH % 2));
     if (cropW < 16 || cropH < 16) return false;
 
     const canvas = document.createElement('canvas');
@@ -1471,6 +1481,15 @@ export function VideoWall() {
     recorderRef.current = rec;
     setRecMeta(meta);
     setRecActive(true);
+    // 分片在内存里累积（高码率 10 分钟约 1.5–3GB），提醒用户分段录制
+    if (recLongWarnRef.current !== null) window.clearTimeout(recLongWarnRef.current);
+    recLongWarnRef.current = window.setTimeout(() => {
+      recLongWarnRef.current = null;
+      toast.warning('已连续录制 10 分钟：分片暂存在内存中，建议 Esc 保存后分段继续', {
+        id: 'record-long',
+        duration: 8000,
+      });
+    }, 10 * 60 * 1000);
   }, []);
 
   const exitRecording = useCallback(() => {
@@ -1591,6 +1610,12 @@ export function VideoWall() {
 
       if (e.code === 'KeyA') {
         e.preventDefault();
+        // 成片裁剪区域在开录那一刻就固定了（canvas 尺寸 = 当时舞台物理像素），
+        // live 阶段再改比例只会让舞台和成片对不上，因此只在开录前允许切换。
+        if (recPhase === 'live') {
+          toast.info('录制已开始，画面比例在开录时锁定；需要换比例请 Esc 结束后重录', { id: 'record-aspect' });
+          return;
+        }
         setRecordAspect((prev) => (prev === '16:9' ? '9:16' : prev === '9:16' ? '1:1' : '16:9'));
         return;
       }

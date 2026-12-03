@@ -96,6 +96,9 @@ export async function GET(req: NextRequest, { params }: Ctx) {
     : {
         'Content-Type': mimeFromExt(path.basename(target)),
         'X-Content-Type-Options': 'nosniff',
+        // 内容 URL 里带只读令牌（路径段 `_c/<token>` 或 `?ct=`），
+        // 禁止把完整 URL 作为 Referer 泄露给第三方。
+        'Referrer-Policy': 'no-referrer',
         // 启用鉴权后走私有缓存，避免带令牌的资源被共享代理缓存。
         'Cache-Control': isAuthEnabled()
           ? 'private, max-age=3600'
