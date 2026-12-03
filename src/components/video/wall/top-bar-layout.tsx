@@ -18,12 +18,13 @@ import {
   aspectLabel,
   layoutOptionsFor,
 } from '@/lib/types';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Input } from '@/components/ui/input';
 import { ctlBtn, MatrixOption } from './shared';
+import { SettingsPanelControl, SettingsPopover } from './settings-popover';
 import { WallSettings } from './use-wall-settings';
 
 export function LayoutPopover(props: {
+  control: SettingsPanelControl;
   busy: boolean;
   count: number;
   layout: Layout;
@@ -38,19 +39,22 @@ export function LayoutPopover(props: {
   onApplyCustomRatio: () => void;
 }) {
   const {
-    busy, count, layout, layoutMode,
+    control, busy, count, layout, layoutMode,
     onCountSelect, onLayoutSelect, onAutoSelect,
     s, updateSettings, ratioDraft, onRatioDraftChange, onApplyCustomRatio,
   } = props;
 
   return (
-    <Popover>
-      <PopoverTrigger asChild>
+    <SettingsPopover
+      id="layout"
+      control={control}
+      contentClassName="w-80 p-4"
+      trigger={
         <button
           type="button"
           disabled={busy}
           className={cn(ctlBtn, 'border-border bg-card text-foreground/90 hover:bg-accent hover:text-accent-foreground')}
-          title="设置内容位数量与排列矩阵"
+          title="设置内容位数量与排列矩阵（面板保持打开）"
           aria-label="设置内容位数量与排列矩阵"
         >
           <LayoutGrid className="h-4 w-4" aria-hidden />
@@ -59,11 +63,8 @@ export function LayoutPopover(props: {
             {layoutMode === 'auto' ? '自动' : `${layout.rows}×${layout.cols}`}
           </span>
         </button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        className="max-h-[calc(100vh-6rem)] w-80 overflow-y-auto border-border bg-card p-4 text-card-foreground"
-      >
+      }
+    >
         <p className="text-xs font-semibold tracking-wide text-muted-foreground">内容位数量</p>
         <div className="mt-2 grid grid-cols-6 gap-1.5">
           {Array.from({ length: SLOT_MAX }, (_, i) => i + 1).map((n) => (
@@ -291,7 +292,6 @@ export function LayoutPopover(props: {
             ? '100% 为原始大小；网页内容被裁切时可选 75% / 50% 看到更完整的页面。'
             : `网页以 ${100 / (s.htmlScale / 100)}% 宽高的视口渲染后缩至 ${s.htmlScale}% 显示，内容更完整。`}
         </p>
-      </PopoverContent>
-    </Popover>
+      </SettingsPopover>
   );
 }

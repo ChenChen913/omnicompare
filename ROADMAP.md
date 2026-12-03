@@ -34,7 +34,7 @@
 | 安全 | 可选单用户访问密码（HMAC 会话、HttpOnly Cookie、登录限流、同源校验，服务端强制）· iframe sandbox（绝不 allow-same-origin）+ 服务端 CSP/Disposition 双保险 · zip-slip 严防 · 上传 MIME+扩展名双判 |
 | 存储 | 文件系统 + JSON 清单（无数据库）· 进程内互斥锁（仅单实例）· 原子写 + fsync · 清单损坏保护 · 临时文件清理 |
 | 备份迁移 | 单项目 ZIP 导出/导入 · 整实例备份/新增式恢复 · 路径与限额校验 · id/文件名重映射 |
-| 工程 | GitHub Actions 五个 job（quality/regression/security/docker/ui）· 回归 67 + 备份 41 + 鉴权 40 + UI 冒烟 11 · Docker 三件套 + 备份脚本 |
+| 工程 | GitHub Actions 五个 job（quality/regression/security/docker/ui）· 回归 67 + 备份 41 + 鉴权 40 + UI 冒烟 53 · Docker 三件套 + 备份脚本 |
 
 **一句话结论：产品功能面与数据安全面已覆盖「单机自用 + 公网可锁」，当前最大的缺口是 ① 还没有真正部署到生产环境跑起来（方向 A1/A3/A5/A6）；② 评测仍停留在人工评分，跨项目统计、报告导出与自动评测还没做（方向 E）。**
 
@@ -339,7 +339,7 @@
 ### [~] G3 E2E 测试覆盖（已接入 CI 的 CDP 冒烟，Playwright 场景仍待补）
 
 - **动机**：现有测试面是 API 对抗 + 冒烟（160+38 项），UI 交互靠人工浏览器验证；核心交互回归成本高。
-- **已完成（2026-12-03）**：`scripts/ui-smoke-test.mjs` 用 Edge/Chrome CDP 覆盖「渲染无异常 / 评测弹窗 / 部分评分排序 / 鉴权实例带内容令牌的媒体加载 / 移动端无横向溢出」11 项；CI `ui` job 用 headless Chrome 跑同一脚本，不引入 Playwright 依赖。
+- **已完成（2026-12-03）**：`scripts/ui-smoke-test.mjs` 用 Edge/Chrome CDP 覆盖「渲染无异常 / 评测弹窗 / 部分评分排序 / 鉴权实例带内容令牌的媒体加载 / 移动端无横向溢出」11 项；CI `ui` job 用 headless Chrome 跑同一脚本，不引入 Playwright 依赖。**2026-12-03 扩展至 53 项**：顶栏设置面板持续打开/单面板互斥/外部关闭、四视频矩阵与逐个播放（自动连播、手动切换、暂停、自动播放开关、最后一个不循环、直连原始文件）、纯图片项目不显示视频控制、桌面与移动端逐个模式。
 - **剩余任务**：覆盖 Top 场景（建项目→上传三类→排序→设置往返→Focus 切换→删除清理）；评估是否需要 Playwright 容器。
 - **验收**：CI 含 E2E job 且稳定绿（连跑 10 次 0 flaky）。
 

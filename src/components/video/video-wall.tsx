@@ -13,7 +13,7 @@
  * BGM 管理、键盘快捷键与整体布局编排。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pause, Play, Shrink, UploadCloud } from 'lucide-react';
+import { LayoutGrid, Maximize2, Pause, Play, Shrink, UploadCloud } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTheme } from 'next-themes';
 import {
@@ -54,6 +54,7 @@ import { Sidebar } from './wall/sidebar';
 import { ProjectLibrary } from './wall/project-library';
 import { PromptBar } from './wall/prompt-bar';
 import { WatermarkLayer } from './wall/watermark-layer';
+import { FocusSinglePlayer } from './wall/focus-single-player';
 import {
   CreateProjectDialog,
   NotesDialog,
@@ -125,6 +126,8 @@ export function VideoWall() {
   const [pendingCount, setPendingCount] = useState<number | null>(null);
   /** studio = 管理（全部控件 + 侧栏 + 顶栏）；focus = 观看（顶栏整体隐藏 + 满幅网格） */
   const [mode, setMode] = useState<'studio' | 'focus'>('studio');
+  /** 专注模式展示方式：matrix = 原有矩阵同屏；single = 逐个视频占满可用区域 */
+  const [focusDisplay, setFocusDisplay] = useState<'matrix' | 'single'>('matrix');
   /** workspace = 内容矩阵；library = 项目库（侧栏「库」入口，SPA 内切换） */
   const [view, setView] = useState<'workspace' | 'library'>('workspace');
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -229,6 +232,18 @@ export function VideoWall() {
   const htmlCount = slots.filter((s) => s.kind === 'html' && !!s.html).length;
   /** 当前项目是否含图片：模糊填充仅对视频/图片生效（Step C） */
   const hasImage = slots.some((s) => s.kind === 'image' && !!s.image);
+  /** 逐个播放队列：直接按当前矩阵 slots 顺序派生，只收视频；排序/删除/新增自动生效 */
+  const focusQueue = useMemo(() => slots.filter((s) => !!s.video), [slots]);
+  /** 逐个模式不纳入队列的非视频内容数量（用于进入时提示，不阻断矩阵） */
+  const nonVideoCount = slots.filter((s) => !s.video && !!(s.html || s.image)).length;
+
+  /* 逐个模式依赖至少一个视频：项目切换/删除后队列为空时安全回退矩阵，避免空白专注页 */
+  useEffect(() => {
+    if (!loading && !switching && focusDisplay === 'single' && focusQueue.length === 0) {
+      setFocusDisplay('matrix');
+      toast.info('当前项目没有视频，已返回矩阵模式', { id: 'focus-single' });
+    }
+  }, [loading, switching, focusDisplay, focusQueue.length]);
 
   /* ---------- 拖拽导入提示（防卡死） ----------
       卡片级 handleDrop 会 stopPropagation（防主区重复导入），冒泡层 onDrop 收不到 →
@@ -1261,6 +1276,39 @@ export function VideoWall() {
     } catch {}
   }, [getActiveVideos]);
 
+  /** 进入逐个模式：先停掉矩阵视频/BGM（避免后台继续解码/出声），再卸载网页备场 */
+  const enterSingleFocus = useCallback(() => {
+    if (!hasVideo || focusQueue.length === 0) return;
+    getActiveVideos().forEach((v) => {
+      try {
+        v.pause();
+      } catch {}
+    });
+    try {
+      audioRef.current?.pause();
+    } catch {}
+    if (hasHtml) suspendFocusHtml();
+    setFocusDisplay('single');
+    if (nonVideoCount > 0) {
+      toast.info(`逐个模式仅播放 ${focusQueue.length} 个视频；${nonVideoCount} 个网页/图片内容保留在矩阵模式`, {
+        id: 'focus-single',
+        duration: 3500,
+      });
+    }
+  }, [hasVideo, focusQueue.length, getActiveVideos, hasHtml, suspendFocusHtml, nonVideoCount]);
+
+  /** 右下角模式按钮：矩阵 ⇄ 逐个（同一时间只维护一种展示方式） */
+  const toggleFocusDisplay = useCallback(() => {
+    if (focusDisplay === 'matrix') enterSingleFocus();
+    else setFocusDisplay('matrix');
+  }, [focusDisplay, enterSingleFocus]);
+
+  /** 退出专注时恢复默认矩阵，下一次进入仍从四个并排开始 */
+  const exitFocus = useCallback(() => {
+    setFocusDisplay('matrix');
+    setMode('studio');
+  }, []);
+
   // 进入专注：卸载网页等开始；离开专注：恢复挂载（之前卸载过则重载自动播放）
   const prevModeRef = useRef(mode);
   useEffect(() => {
@@ -1617,7 +1665,7 @@ export function VideoWall() {
    *  有网页时先重载冻结，空格/播放键才真正开始，与视频逻辑一致；
    *  标题/提示词输入框等聚焦时不抢键；空格默认滚动页面，需 preventDefault */
   useEffect(() => {
-    if (mode !== 'focus') return;
+    if (mode !== 'focus' || focusDisplay === 'single') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
       const t = e.target as HTMLElement | null;
@@ -1647,7 +1695,7 @@ export function VideoWall() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    mode, hasHtml, handleFocusAction, resetVideosForFocus, suspendFocusHtml, handleResetAll,
+    mode, focusDisplay, hasHtml, handleFocusAction, resetVideosForFocus, suspendFocusHtml, handleResetAll,
     getActiveVideos, handlePauseAll, handleLoopShow, settings.bgm,
   ]);
 
@@ -1692,7 +1740,9 @@ export function VideoWall() {
   /* ---------- 自动适配视口（autoFit，含提示词栏宽/水印层对齐） ---------- */
   const promptVisible = view === 'workspace' && filledCount > 0 && (settings.showPrompt || settings.showByline);
   const wmVisible = view === 'workspace' && filledCount > 0 && settings.wmShow;
-  const fitActive = !recording && (mode === 'focus' || settings.autoFit);
+  /** 逐个模式由播放器自身 object-contain 适配，不再让 autoFit 测量不存在的矩阵 */
+  const isSingleFocus = mode === 'focus' && !recording && focusDisplay === 'single' && focusQueue.length > 0;
+  const fitActive = !recording && (mode === 'studio' ? settings.autoFit : focusDisplay === 'matrix');
   const fitWidth = useAutoFit({
     refs: fitRefs,
     fitActive,
@@ -1842,6 +1892,7 @@ export function VideoWall() {
           onClearAll={() => void handleClearAll()}
           onEnterFocus={() => {
             if (view === 'library') setView('workspace');
+            setFocusDisplay('matrix');
             setMode('focus');
           }}
           htmlPaused={htmlPaused}
@@ -1861,35 +1912,61 @@ export function VideoWall() {
         <div
           ref={focusBtnsRef}
           data-focus-buttons
-          className="pointer-events-none fixed bottom-5 right-5 z-50 flex flex-col gap-3"
+          className="pointer-events-none fixed bottom-5 right-5 z-50 flex flex-col items-end gap-3"
         >
+          {focusDisplay === 'matrix' && (
+            <button
+              type="button"
+              onClick={hasHtml ? handleFocusAction : handleLoopShow}
+              disabled={hasHtml && focusStage === 'loading'}
+              title={
+                hasHtml
+                  ? focusStage === 'loading'
+                    ? '页面加载中…'
+                    : focusStage === 'playing'
+                      ? '暂停全部内容'
+                      : focusStage === 'paused'
+                        ? '继续播放'
+                        : '开始：加载全部页面并同步播放'
+                  : '从头循环播放：视频与背景音乐同步开始并循环'
+              }
+              aria-label={hasHtml ? (focusStage === 'playing' ? '暂停全部内容' : '开始播放') : '从头循环播放'}
+              className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full border border-primary/40 bg-primary/15 text-primary opacity-40 shadow-lg backdrop-blur transition-all hover:bg-primary/25 hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:cursor-wait"
+            >
+              {hasHtml && focusStage === 'playing' ? (
+                <Pause className="h-[18px] w-[18px]" aria-hidden />
+              ) : (
+                <Play className="h-[18px] w-[18px] fill-current" aria-hidden />
+              )}
+            </button>
+          )}
+
+          {hasVideo && focusQueue.length > 0 && (
+            <button
+              type="button"
+              onClick={toggleFocusDisplay}
+              title={focusDisplay === 'matrix' ? '切换到逐个播放：视频依次占满专注区域' : '返回矩阵模式：恢复多视频并排'}
+              aria-label={focusDisplay === 'matrix' ? '切换到逐个播放' : '返回矩阵模式'}
+              aria-pressed={focusDisplay === 'single'}
+              className={cn(
+                'pointer-events-auto flex h-11 items-center gap-1.5 rounded-full border px-3 text-[12px] font-semibold shadow-lg backdrop-blur transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
+                focusDisplay === 'single'
+                  ? 'border-primary/50 bg-primary/20 text-primary opacity-90 hover:bg-primary/30 hover:opacity-100'
+                  : 'border-border/60 bg-card/75 text-muted-foreground opacity-80 hover:bg-card hover:text-foreground hover:opacity-100',
+              )}
+            >
+              {focusDisplay === 'single' ? (
+                <LayoutGrid className="h-4 w-4" aria-hidden />
+              ) : (
+                <Maximize2 className="h-4 w-4" aria-hidden />
+              )}
+              {focusDisplay === 'single' ? '矩阵' : '逐个'}
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={hasHtml ? handleFocusAction : handleLoopShow}
-            disabled={hasHtml && focusStage === 'loading'}
-            title={
-              hasHtml
-                ? focusStage === 'loading'
-                  ? '页面加载中…'
-                  : focusStage === 'playing'
-                    ? '暂停全部内容'
-                    : focusStage === 'paused'
-                      ? '继续播放'
-                      : '开始：加载全部页面并同步播放'
-                : '从头循环播放：视频与背景音乐同步开始并循环'
-            }
-            aria-label={hasHtml ? (focusStage === 'playing' ? '暂停全部内容' : '开始播放') : '从头循环播放'}
-            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full border border-primary/40 bg-primary/15 text-primary opacity-40 shadow-lg backdrop-blur transition-all hover:bg-primary/25 hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:cursor-wait"
-          >
-            {hasHtml && focusStage === 'playing' ? (
-              <Pause className="h-[18px] w-[18px]" aria-hidden />
-            ) : (
-              <Play className="h-[18px] w-[18px] fill-current" aria-hidden />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('studio')}
+            onClick={exitFocus}
             title="退出专注模式，返回工作台"
             aria-label="退出专注模式"
             className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full border border-border/60 bg-card/70 text-muted-foreground opacity-40 shadow-lg backdrop-blur transition-all hover:bg-card hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
@@ -1900,7 +1977,7 @@ export function VideoWall() {
       )}
 
       {/* 专注模式网页备场提示：未挂载时提示开始，加载中提示等待 */}
-      {mode === 'focus' && !recording && hasHtml && (focusStage === 'idle' || focusStage === 'loading') && (
+      {mode === 'focus' && !recording && focusDisplay === 'matrix' && hasHtml && (focusStage === 'idle' || focusStage === 'loading') && (
         <div className="pointer-events-none fixed bottom-7 left-1/2 z-40 -translate-x-1/2 rounded-full border border-primary/30 bg-black/65 px-4 py-2 text-xs font-medium text-white/90 shadow-lg backdrop-blur">
           {focusStage === 'loading' ? '页面加载中…' : '按空格或点右下角 ▶ 开始（将加载全部页面）'}
         </div>
@@ -2030,6 +2107,14 @@ export function VideoWall() {
                 支持视频（MP4 / MOV / WebM 等）、图片（PNG / JPG / WebP / SVG 等）、单文件 HTML 与 zip 页面包（含 index.html）；内容超过内容位数量时会自动扩位
               </p>
             </div>
+          ) : isSingleFocus ? (
+            <FocusSinglePlayer
+              queue={focusQueue}
+              muted={settings.mutedAll}
+              playbackRate={settings.rate}
+              showTitles={settings.showTitles}
+              wallRef={wallRef}
+            />
           ) : (
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
               <SortableContext items={sortableIds} strategy={rectSortingStrategy}>

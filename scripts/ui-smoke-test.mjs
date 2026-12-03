@@ -9,12 +9,16 @@
  * 覆盖：
  * - 首页真实渲染（React 无运行时异常）
  * - 评测入口可见、点击后弹窗标题正确
+ * - 顶部设置面板持续打开、单面板互斥、点击外部关闭、移动端不越界
+ * - 专注模式矩阵 → 逐个视频（四视频顺序、自动连播、手动切换、暂停、自动播放开关）
+ * - 逐个模式直连原始视频文件（非 blob / 非 canvas 合成）
  * - 1440px 桌面与 390px 移动视口均无横向溢出
  * - 截图落盘 scripts/shots/ui-*.png（gitignore 已排除）
  * - 传入密码时：登录、会话/内容 Cookie 注入、带令牌的媒体渲染
  *
- * 说明：本脚本需要本机安装 Edge（Windows）或 Chrome，CI 不跑；
- * 只用于 UI 改动后的本地回归，避免为一个冒烟脚本引入 Playwright 大依赖。
+ * 说明：本脚本走本机 Edge/Chrome 的 CDP，无 Playwright 依赖；CI 的 ui job 也会跑。
+ * 视频用例使用 scripts/fixtures/focus-*.webm（1.2s / 640×360 / 无音轨），
+ * 避免依赖 ffmpeg，也不会触碰真实数据。
  */
 import { spawn } from 'child_process';
 import { promises as fsp } from 'fs';
@@ -26,6 +30,7 @@ const PASSWORD = process.argv[3] ?? process.env.OMNI_UI_PASSWORD ?? '';
 const EDGE = process.env.EDGE_PATH || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 const PORT = 9333;
 const OUT_DIR = path.join(process.cwd(), 'scripts', 'shots');
+const VIDEO_FIXTURES = path.join(process.cwd(), 'scripts', 'fixtures');
 
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==',
@@ -68,6 +73,20 @@ async function api(method, p, opts = {}) {
   } else if (opts.form) init.body = opts.form;
   const res = await fetch(`${BASE}${p}`, init);
   return { status: res.status, body: await res.json().catch(() => null) };
+}
+
+/** 上传一个仓库内置的 1.2s WebM 测试视频（无音轨，640×360） */
+async function uploadVideoFixture(n, slot) {
+  const buf = await fsp.readFile(path.join(VIDEO_FIXTURES, `focus-${n}.webm`));
+  const fd = new FormData();
+  fd.append('file', new Blob([buf], { type: 'video/webm' }), `focus-${n}.webm`);
+  fd.append('slot', String(slot));
+  const res = await fetch(`${BASE}/api/videos/upload`, {
+    method: 'POST',
+    body: fd,
+    headers: authCookies.length ? { cookie: authCookies.join('; ') } : {},
+  });
+  if (!res.ok) throw new Error(`上传测试视频 ${n} 失败：${res.status}`);
 }
 
 /** 极简 CDP 客户端：请求/响应 + 事件等待 */
@@ -158,6 +177,7 @@ async function main() {
     '--no-first-run',
     '--disable-gpu',
     '--disable-dev-shm-usage',
+    '--autoplay-policy=no-user-gesture-required',
     ...(process.env.CHROME_NO_SANDBOX === '1' ? ['--no-sandbox', '--disable-setuid-sandbox'] : []),
     '--hide-scrollbars',
     '--window-size=1440,900',
@@ -216,6 +236,16 @@ async function main() {
       return r.result.value;
     };
 
+    /** 轮询一个返回布尔值的表达式，用于播放/切换等异步状态 */
+    async function waitFor(expression, timeout = 8000) {
+      const deadline = Date.now() + timeout;
+      while (Date.now() < deadline) {
+        if (await evalJs(expression)) return true;
+        await sleep(150);
+      }
+      return false;
+    }
+
     console.log('\n=== 桌面端 1440×900 ===');
     await load(`${BASE}/`, 1440, 900);
     const errors = cdp.events
@@ -249,19 +279,259 @@ async function main() {
     );
     check('排序后无接口错误提示', !(await evalJs('document.body.innerText.includes("排序数组")')));
 
+    console.log('\n=== 顶部设置面板（持续打开 / 单面板互斥） ===');
+    await evalJs(`document.querySelector('button[aria-label="标题设置"]')?.click()`);
+    await sleep(350);
+    check('标题设置面板打开', await evalJs(`!!document.querySelector('[data-settings-panel="title"]')`));
+
+    await evalJs(`[...document.querySelectorAll('[data-settings-panel="title"] button')].find((b) => b.textContent.trim() === '显示属性信息')?.click()`);
+    await sleep(350);
+    check(
+      '修改开关后标题面板保持打开',
+      await evalJs(`!!document.querySelector('[data-settings-panel="title"]')`),
+    );
+    check(
+      '显示属性信息已即时关闭',
+      (await evalJs(`[...document.querySelectorAll('[data-settings-panel="title"] button')].find((b) => b.textContent.includes('显示属性信息'))?.getAttribute('aria-checked')`)) === 'false',
+    );
+
+    await evalJs(`[...document.querySelectorAll('[data-settings-panel="title"] button')].find((b) => b.textContent.trim() === '32')?.click()`);
+    await sleep(350);
+    check(
+      '连续修改字号后面板仍保持打开',
+      await evalJs(`!!document.querySelector('[data-settings-panel="title"]')`),
+    );
+    check(
+      '字号 32 已即时选中',
+      (await evalJs(`[...document.querySelectorAll('[data-settings-panel="title"] button')].find((b) => b.textContent.trim() === '32')?.getAttribute('aria-pressed')`)) === 'true',
+    );
+
+    await evalJs(`document.querySelector('button[aria-label="黑边填充设置"]')?.click()`);
+    await sleep(350);
+    const panelSwap = await evalJs(`({ title: !!document.querySelector('[data-settings-panel="title"]'), fill: !!document.querySelector('[data-settings-panel="fill"]') })`);
+    check('打开另一个设置面板时旧面板自动关闭', panelSwap.title === false && panelSwap.fill === true, JSON.stringify(panelSwap));
+
+    await evalJs(`[...document.querySelectorAll('[data-settings-panel="fill"] button')].find((b) => b.textContent.includes('模糊填充'))?.click()`);
+    await sleep(300);
+    check(
+      '修改填充方式后填充面板保持打开',
+      await evalJs(`!!document.querySelector('[data-settings-panel="fill"]')`),
+    );
+    check(
+      '模糊填充已即时选中',
+      (await evalJs(`[...document.querySelectorAll('[data-settings-panel="fill"] button')].find((b) => b.textContent.includes('模糊填充'))?.getAttribute('aria-pressed')`)) === 'true',
+    );
+    // 恢复默认填充，避免视频卡片多挂一层模糊背景 <video>
+    await evalJs(`[...document.querySelectorAll('[data-settings-panel="fill"] button')].find((b) => b.textContent.includes('留黑边'))?.click()`);
+    await sleep(250);
+
+    await evalJs(`document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }))`);
+    await sleep(350);
+    check('点击面板外部关闭面板', !(await evalJs(`!!document.querySelector('[data-settings-panel]')`)));
+
+    // 恢复默认，避免影响后续截图与移动端检查
+    await evalJs(`document.querySelector('button[aria-label="标题设置"]')?.click()`);
+    await sleep(250);
+    await evalJs(`[...document.querySelectorAll('[data-settings-panel="title"] button')].find((b) => b.textContent.trim() === '显示属性信息')?.click()`);
+    await evalJs(`[...document.querySelectorAll('[data-settings-panel="title"] button')].find((b) => b.textContent.trim() === '16')?.click()`);
+    await sleep(300);
+    await evalJs(`document.querySelector('button[aria-label="标题设置"]')?.click()`);
+    await sleep(250);
+
+    check(
+      '原有录屏与录制入口仍在',
+      await evalJs(`!!document.querySelector('button[aria-label="录屏模式"]') && !!document.querySelector('button[aria-label="进入录制舞台"]')`),
+    );
+    await evalJs(`document.querySelector('button[aria-label="进入专注模式"]')?.click()`);
+    await sleep(400);
+    check(
+      '纯图片项目不显示逐个视频控制',
+      await evalJs(`!document.querySelector('button[aria-label="切换到逐个播放"]') && !document.querySelector('[data-focus-single]') && !document.querySelector('[data-single-counter]')`),
+    );
+    await evalJs(`document.querySelector('button[aria-label="退出专注模式"]')?.click()`);
+    await sleep(300);
+
     const shot1 = await cdp.send('Page.captureScreenshot', { format: 'png' });
     await fsp.writeFile(path.join(OUT_DIR, 'ui-desktop.png'), Buffer.from(shot1.data, 'base64'));
 
     console.log('\n=== 移动端 390×844 ===');
     await evalJs('document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}))');
     await load(`${BASE}/`, 390, 844, true);
+    await evalJs(`document.querySelector('button[aria-label="标题设置"]')?.click()`);
+    await sleep(400);
+    const mobilePanel = await evalJs(`(() => {
+      const el = document.querySelector('[data-settings-panel="title"]');
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, width: r.width, vw: window.innerWidth, vh: window.innerHeight, height: r.height };
+    })()`);
+    check(
+      '移动端设置面板完整落在视口内',
+      !!mobilePanel && mobilePanel.left >= -0.5 && mobilePanel.right <= mobilePanel.vw + 0.5 && mobilePanel.width <= mobilePanel.vw && mobilePanel.height <= mobilePanel.vh,
+      JSON.stringify(mobilePanel),
+    );
+    await evalJs(`document.querySelector('button[aria-label="标题设置"]')?.click()`);
+    await sleep(250);
     const overflow = await evalJs('document.documentElement.scrollWidth - window.innerWidth');
     check('无横向溢出', overflow <= 1, `scrollWidth 超出 ${overflow}px`);
     const shot2 = await cdp.send('Page.captureScreenshot', { format: 'png' });
     await fsp.writeFile(path.join(OUT_DIR, 'ui-mobile.png'), Buffer.from(shot2.data, 'base64'));
 
+    console.log('\n=== 专注模式：矩阵 / 逐个视频 ===');
+    await api('DELETE', '/api/videos?all=1');
+    const grow4 = await api('PATCH', '/api/videos/layout', { json: { count: 4, layout: 'auto' } });
+    if (grow4.status !== 200) throw new Error(`扩容到 4 个位置失败：${grow4.status}`);
+    for (let i = 0; i < 4; i += 1) {
+      await uploadVideoFixture(i + 1, i);
+      const titled = await api('PATCH', '/api/videos', {
+        json: { slot: i, title: `模型 ${String.fromCharCode(65 + i)}` },
+      });
+      if (titled.status !== 200) throw new Error(`写入视频标题失败：${titled.status}`);
+    }
+    // 反转顺序：验证逐个队列严格跟随当前矩阵顺序（位置 1 应为模型 D）
+    const manifest = await api('GET', '/api/videos');
+    const videoSlots = (manifest.body?.slots ?? []).filter((s) => s.video);
+    if (videoSlots.length !== 4) throw new Error(`测试视频数量不是 4：${videoSlots.length}`);
+    const reversed = await api('PATCH', '/api/videos/reorder', {
+      json: { order: videoSlots.map((s) => s.index).reverse() },
+    });
+    if (reversed.status !== 200) throw new Error(`反转视频顺序失败：${reversed.status}`);
+
+    await load(`${BASE}/`, 1440, 900);
+    check('四个视频已渲染', (await evalJs(`document.querySelectorAll('video[aria-label^="位置 "]').length`)) === 4);
+    await evalJs(`document.querySelector('button[aria-label="进入专注模式"]')?.click()`);
+    await sleep(600);
+    check('专注模式默认矩阵', (await evalJs(`!document.querySelector('[data-focus-single]') && document.querySelectorAll('video[aria-label^="位置 "]').length`)) === 4);
+    check('右下角有逐个播放入口', await evalJs(`!!document.querySelector('button[aria-label="切换到逐个播放"]')`));
+    await evalJs(`document.querySelector('button[aria-label="从头循环播放"]')?.click()`);
+    check(
+      '矩阵模式四路视频可同步播放',
+      await waitFor(`[...document.querySelectorAll('video[aria-label^="位置 "]')].every((v) => !v.paused)`),
+    );
+    const matrixShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    await fsp.writeFile(path.join(OUT_DIR, 'ui-focus-matrix.png'), Buffer.from(matrixShot.data, 'base64'));
+
+    // 模拟浏览器拒绝自动播放：先让 play() 抛 NotAllowedError，验证提示与点击恢复
+    await evalJs(`(() => {
+      window.__ocOrigPlay = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        return Promise.reject(new DOMException('blocked', 'NotAllowedError'));
+      };
+      return true;
+    })()`);
+    await evalJs(`document.querySelector('button[aria-label="切换到逐个播放"]')?.click()`);
+    await sleep(700);
+    check('逐个模式只挂载一个视频', (await evalJs(`document.querySelectorAll('[data-focus-single] video').length`)) === 1);
+    check('逐个模式序号为 1 / 4', (await evalJs(`document.querySelector('[data-single-counter]')?.textContent.trim()`)) === '1 / 4');
+    check('首个视频遵循矩阵顺序（模型 D）', (await evalJs(`document.querySelector('[data-single-title]')?.textContent.trim()`)) === '模型 D');
+    check('自动播放被拦截时显示点击提示', await evalJs(`document.body.innerText.includes('浏览器已阻止自动播放')`));
+    await evalJs(`HTMLMediaElement.prototype.play = window.__ocOrigPlay; delete window.__ocOrigPlay; true`);
+    await evalJs(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '点击播放')?.click()`);
+    check(
+      '点击后视频恢复播放',
+      await waitFor(`(() => { const v = document.querySelector('[data-focus-single] video'); return !!v && !v.paused; })()`),
+    );
+    const srcInfo = await evalJs(`(() => {
+      const v = document.querySelector('[data-focus-single] video');
+      return v ? { src: v.currentSrc, width: v.videoWidth, height: v.videoHeight } : null;
+    })()`);
+    check(
+      '逐个模式直连原始视频文件',
+      !!srcInfo && srcInfo.src.includes('/api/files/') && !srcInfo.src.startsWith('blob:') && srcInfo.width === 640 && srcInfo.height === 360,
+      JSON.stringify(srcInfo),
+    );
+
+    await evalJs(`(() => { const v = document.querySelector('[data-focus-single] video'); v.currentTime = Math.max(0, v.duration - 0.06); void v.play(); return true; })()`);
+    check(
+      '播放结束后自动切到第二个',
+      await waitFor(`document.querySelector('[data-single-counter]')?.textContent.trim().startsWith('2 / 4')`),
+    );
+    check('自动切换后标题同步（模型 C）', (await evalJs(`document.querySelector('[data-single-title]')?.textContent.trim()`)) === '模型 C');
+
+    await evalJs(`document.querySelector('button[aria-label="下一个视频"]')?.click()`);
+    check(
+      '手动下一个切到 3 / 4',
+      await waitFor(`document.querySelector('[data-single-counter]')?.textContent.trim().startsWith('3 / 4')`),
+    );
+    await evalJs(`document.querySelector('button[aria-label="自动播放已开启，点击关闭"]')?.click()`);
+    await sleep(250);
+    check('自动播放可关闭', await evalJs(`!!document.querySelector('button[aria-label="自动播放已关闭，点击开启"]')`));
+    check(
+      '暂停按钮已出现',
+      await waitFor(`!!document.querySelector('button[aria-label="暂停"]')`),
+    );
+    await evalJs(`document.querySelector('button[aria-label="暂停"]')?.click()`);
+    check('暂停按钮生效', await waitFor(`document.querySelector('[data-focus-single] video')?.paused === true`));
+    await evalJs(`document.querySelector('button[aria-label="播放"]')?.click()`);
+    check(
+      '继续播放生效',
+      await waitFor(`document.querySelector('[data-focus-single] video')?.paused === false`),
+    );
+
+    await evalJs(`(() => { const v = document.querySelector('[data-focus-single] video'); v.currentTime = Math.max(0, v.duration - 0.06); void v.play(); return true; })()`);
+    await sleep(1200);
+    check('关闭自动播放后停在当前视频', (await evalJs(`document.querySelector('[data-single-counter]')?.textContent.trim()`)) === '3 / 4');
+    check('关闭自动播放后最后一帧暂停', await evalJs(`document.querySelector('[data-focus-single] video')?.paused === true`));
+
+    await evalJs(`document.querySelector('button[aria-label="上一个视频"]')?.click()`);
+    check(
+      '手动上一个切到 2 / 4',
+      await waitFor(`document.querySelector('[data-single-counter]')?.textContent.trim().startsWith('2 / 4')`),
+    );
+    await evalJs(`document.querySelector('button[aria-label="下一个视频"]')?.click()`);
+    check(
+      '再次下一个回到 3 / 4',
+      await waitFor(`document.querySelector('[data-single-counter]')?.textContent.trim().startsWith('3 / 4')`),
+    );
+    await evalJs(`document.querySelector('button[aria-label="自动播放已关闭，点击开启"]')?.click()`);
+    await sleep(200);
+    check('自动播放可重新开启', await evalJs(`!!document.querySelector('button[aria-label="自动播放已开启，点击关闭"]')`));
+
+    await evalJs(`document.querySelector('button[aria-label="下一个视频"]')?.click()`);
+    check(
+      '手动切到最后一个 4 / 4',
+      await waitFor(`document.querySelector('[data-single-counter]')?.textContent.trim().startsWith('4 / 4')`),
+    );
+    await evalJs(`(() => { const v = document.querySelector('[data-focus-single] video'); v.currentTime = Math.max(0, v.duration - 0.06); void v.play(); return true; })()`);
+    await sleep(1200);
+    check('最后一个播完不循环回第一个', (await evalJs(`document.querySelector('[data-single-counter]')?.textContent.trim()`)) === '4 / 4');
+    check('最后一个播完停留在结束帧', await evalJs(`document.querySelector('[data-focus-single] video')?.ended === true`));
+    check('最后一个结束提示正确', await evalJs(`document.body.innerText.includes('停留在最后一个视频')`));
+
+    await evalJs(`document.querySelector('button[aria-label="返回矩阵模式"]')?.click()`);
+    check(
+      '可返回矩阵模式',
+      await waitFor(`!document.querySelector('[data-focus-single]') && document.querySelectorAll('video[aria-label^="位置 "]').length === 4`),
+    );
+    await evalJs(`document.querySelector('button[aria-label="切换到逐个播放"]')?.click()`);
+    check(
+      '重新进入逐个模式从第一个开始',
+      await waitFor(`document.querySelector('[data-single-counter]')?.textContent.trim() === '1 / 4'`),
+    );
+    const singleShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    await fsp.writeFile(path.join(OUT_DIR, 'ui-focus-single.png'), Buffer.from(singleShot.data, 'base64'));
+    await evalJs(`document.querySelector('button[aria-label="退出专注模式"]')?.click()`);
+    check('退出专注模式回到工作台', await waitFor(`!!document.querySelector('header') && !document.querySelector('[data-focus-single]')`));
+
+    await load(`${BASE}/`, 390, 844);
+    await evalJs(`document.querySelector('button[aria-label="进入专注模式"]')?.click()`);
+    await sleep(500);
+    await evalJs(`document.querySelector('button[aria-label="切换到逐个播放"]')?.click()`);
+    check(
+      '移动端逐个模式可用',
+      await waitFor(`!!document.querySelector('[data-focus-single]') && document.querySelectorAll('[data-focus-single] video').length === 1`),
+    );
+    check(
+      '移动端逐个模式无横向溢出',
+      (await evalJs('document.documentElement.scrollWidth - window.innerWidth')) <= 1,
+    );
+    const mobileSingleShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    await fsp.writeFile(path.join(OUT_DIR, 'ui-focus-single-mobile.png'), Buffer.from(mobileSingleShot.data, 'base64'));
+    await evalJs(`document.querySelector('button[aria-label="退出专注模式"]')?.click()`);
+    await sleep(250);
+
     ws.close();
-    console.log(`\n截图：${OUT_DIR}\\ui-desktop.png / ui-mobile.png`);
+    console.log(`\n截图：${OUT_DIR}\\ui-desktop.png / ui-mobile.png / ui-focus-matrix.png / ui-focus-single.png / ui-focus-single-mobile.png`);
   } finally {
     chrome.kill();
     await fsp.rm(profile, { recursive: true, force: true }).catch(() => {});

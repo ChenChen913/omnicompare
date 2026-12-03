@@ -1,12 +1,15 @@
 'use client';
 
 /**
- * 顶栏四个设置下拉菜单（从 top-bar.tsx 拆出，纯展示 + 回调）：
- * - PlaybackMenu：循环/静音/归零/倍速/背景音乐（仅视频项目）
- * - TitleMenu：标题显隐 + 位置/对齐/字号/粗细/颜色全局格式
- * - FillMenu：黑边填充方式（仅视频/图片项目）
- * - WatermarkMenu：防伪水印完整面板（启用/文字/字号/颜色/速度/不透明度/字重/字体）
- * 状态全部由 VideoWall 持有经 props 传入（s = WallSettings 快照）。
+ * 顶栏设置面板（纯展示 + 回调）：
+ * - PlaybackMenu：循环 / 静音 / 倍速 / 背景音乐 / 归零备场
+ * - TitleMenu：标题显隐 + 对齐 / 位置 / 字号 / 粗细 / 颜色
+ * - FillMenu：黑边填充方式
+ * - WatermarkMenu：防伪水印完整设置
+ *
+ * 这些入口都有多个子设置，统一使用 SettingsPopover（持续打开、单面板互斥），
+ * 不再使用 DropdownMenu —— 菜单项的「选中即关闭」语义不适合连续调参。
+ * 状态全部由 VideoWall / TopBar 持有经 props 传入（s = WallSettings 快照）。
  */
 import {
   AlignCenter,
@@ -14,11 +17,10 @@ import {
   AlignRight,
   ArrowDownToLine,
   ArrowUpToLine,
-  Bold,
+  Check,
   Crop,
   Droplets,
   Expand,
-  Gauge,
   Layers,
   Minus,
   Music,
@@ -53,165 +55,128 @@ import {
   WATERMARK_OPACITY_MIN,
   WATERMARK_SPEEDS,
 } from '@/lib/types';
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { ctlBtn } from './shared';
+import { SettingsPanelControl, SettingsPopover } from './settings-popover';
 import { WallSettings } from './use-wall-settings';
 
-/** 设置类菜单的公共 props（settings 快照 + 服务端提交通道） */
+/** 设置类面板的公共 props（settings 快照 + 服务端提交通道 + 单面板互斥控制） */
 interface MenuBase {
   s: WallSettings;
   updateSettings: (partial: Partial<ManifestSettings>) => Promise<void>;
+  control: SettingsPanelControl;
 }
 
-/* ============================== 播放下拉 ============================== */
+/* ============================== 面板内通用控件 ============================== */
 
-export function PlaybackMenu({
-  s,
-  updateSettings,
-  patchLocal,
-  onResetAll,
-  onBgmClick,
-  bgmUploading,
-  onRemoveBgm,
-}: MenuBase & {
-  patchLocal: (partial: Partial<WallSettings>) => void;
-  onResetAll: (play: boolean) => void;
-  onBgmClick: () => void;
-  bgmUploading: boolean;
-  onRemoveBgm: () => void;
+function PanelSection({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint?: React.ReactNode;
+  children: React.ReactNode;
 }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          className={cn(ctlBtn, 'border-border bg-card text-foreground/90 hover:bg-accent hover:text-accent-foreground')}
-          title="循环播放、全部静音与播放速度"
-          aria-label="播放设置"
-        >
-          <Play className="h-4 w-4" aria-hidden />
-          <span className="hidden sm:inline">播放</span>
-          <span className="inline-block min-w-[3ch] text-center text-[11px] font-semibold tabular-nums text-primary">
-            {s.rate}×
-          </span>
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-[12rem] border-border bg-card">
-        <DropdownMenuCheckboxItem
-          checked={s.loop}
-          onCheckedChange={(v) => void updateSettings({ loop: v === true })}
-          className="text-[13px]"
-        >
-          循环播放
-        </DropdownMenuCheckboxItem>
-        <DropdownMenuCheckboxItem
-          checked={s.mutedAll}
-          onCheckedChange={(v) => void updateSettings({ muted: v === true })}
-          className="text-[13px]"
-        >
-          全部静音
-        </DropdownMenuCheckboxItem>
-        {/* 一键重置：视频归零、网页重载、背景音乐归零；录屏前备场用 */}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => onResetAll(false)} className="text-[13px]">
-          <RotateCcw className="mr-1.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-          全部归零并暂停
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => onResetAll(true)} className="text-[13px]">
-          <Play className="mr-1.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-          全部归零并播放
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger className="text-[13px]">
-            <Gauge className="mr-1.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-            播放速度
-            <span className="ml-auto pl-2 text-[11px] tabular-nums text-muted-foreground">{s.rate}×</span>
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="min-w-[8rem] border-border bg-card">
-            {[0.5, 1, 1.25, 1.5, 2].map((r) => (
-              <DropdownMenuItem
-                key={r}
-                onClick={() => void updateSettings({ playbackRate: r })}
-                className={cn('text-[13px]', r === s.rate && 'font-semibold text-primary')}
-              >
-                {r === 1 ? '常速（1×）' : `${r}×`}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        {/* 背景音乐：上传/更换、移除与音量（全局唯一一轨，存项目 settings） */}
-        <DropdownMenuSeparator />
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger className="text-[13px]">
-            <Music className="mr-1.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-            背景音乐
-            <span className="ml-auto max-w-[10rem] truncate pl-2 text-[11px] text-muted-foreground">
-              {s.bgm ? s.bgm.originalName : '未设置'}
-            </span>
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="min-w-[13rem] border-border bg-card">
-            {s.bgm ? (
-              <>
-                <div className="px-2 py-1.5 text-[11px] text-muted-foreground" title={s.bgm.originalName}>
-                  <span className="block truncate">当前：{s.bgm.originalName}</span>
-                </div>
-                <div className="px-2 py-2">
-                  <div className="mb-1 flex items-center justify-between text-[12px] text-muted-foreground">
-                    <span className="flex items-center gap-1">
-                      <Volume2 className="h-3.5 w-3.5" aria-hidden />
-                      音量
-                    </span>
-                    <span className="tabular-nums">{s.bgmVolume}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={1}
-                    value={s.bgmVolume}
-                    onChange={(e) => patchLocal({ bgmVolume: Number(e.target.value) })}
-                    onPointerUp={() => void updateSettings({ bgmVolume: s.bgmVolume })}
-                    onKeyUp={() => void updateSettings({ bgmVolume: s.bgmVolume })}
-                    aria-label="背景音乐音量"
-                    className="w-full accent-[var(--primary)]"
-                  />
-                </div>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem disabled={bgmUploading} onClick={onBgmClick} className="text-[13px]">
-                  <Music className="mr-1.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-                  {bgmUploading ? '上传中…' : '换一首'}
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={onRemoveBgm} className="text-[13px] text-destructive">
-                  移除背景音乐
-                </DropdownMenuItem>
-              </>
-            ) : (
-              <DropdownMenuItem disabled={bgmUploading} onClick={onBgmClick} className="text-[13px]">
-                <Music className="mr-1.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-                {bgmUploading ? '上传中…' : '上传背景音乐'}
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <section className="mt-3 border-t border-border/60 pt-3 first:mt-0 first:border-t-0 first:pt-0">
+      <div className="mb-2 flex items-baseline justify-between gap-2">
+        <p className="text-xs font-semibold tracking-wide text-muted-foreground">{title}</p>
+        {hint && <span className="text-[10px] text-muted-foreground/70">{hint}</span>}
+      </div>
+      {children}
+    </section>
   );
 }
 
-/** 字重档位的中文名（菜单展示用）：步进 100 的标准 CSS font-weight 档 */
+function ToggleRow({
+  checked,
+  onChange,
+  label,
+  hint,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+  hint?: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+    >
+      <span
+        aria-hidden
+        className={cn(
+          'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
+          checked
+            ? 'border-primary bg-primary text-primary-foreground'
+            : 'border-border bg-background text-transparent',
+        )}
+      >
+        <Check className="h-3 w-3" strokeWidth={3} />
+      </span>
+      <span className="min-w-0 flex-1">{label}</span>
+      {hint && <span className="shrink-0 text-[10px] text-muted-foreground/70">{hint}</span>}
+    </button>
+  );
+}
+
+function ChoiceButton({
+  active,
+  onClick,
+  title,
+  children,
+  className,
+}: {
+  active: boolean;
+  onClick: () => void;
+  title?: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      title={title}
+      className={cn(
+        'inline-flex h-8 items-center justify-center gap-1 rounded-md border px-1.5 text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
+        active
+          ? 'border-primary bg-primary/15 text-primary'
+          : 'border-border bg-muted/40 text-muted-foreground hover:border-muted-foreground/40 hover:text-foreground',
+        className,
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function RangeLine({
+  label,
+  value,
+  children,
+}: {
+  label: React.ReactNode;
+  value: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="px-1 py-1">
+      <div className="mb-1 flex items-center justify-between text-[12px] text-muted-foreground">
+        <span>{label}</span>
+        <span className="tabular-nums">{value}</span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** 字重档位的中文名（面板展示用） */
 const WEIGHT_LABELS: Record<number, string> = {
   100: '纤细',
   200: '特细',
@@ -228,301 +193,338 @@ function weightLabel(w: number): string {
   return WEIGHT_LABELS[w] ?? `${w}`;
 }
 
-/* ============================== 标题下拉 ============================== */
+/* ============================== 播放下拉 ============================== */
 
-export function TitleMenu({ s, updateSettings, patchLocal }: MenuBase & {
-  /** 本地即时更新（不发请求）：字重滑块拖动预览、松手才提交 */
+export function PlaybackMenu({
+  s,
+  updateSettings,
+  control,
+  patchLocal,
+  onResetAll,
+  onBgmClick,
+  bgmUploading,
+  onRemoveBgm,
+}: MenuBase & {
   patchLocal: (partial: Partial<WallSettings>) => void;
+  onResetAll: (play: boolean) => void;
+  onBgmClick: () => void;
+  bgmUploading: boolean;
+  onRemoveBgm: () => void;
 }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+    <SettingsPopover
+      id="playback"
+      control={control}
+      trigger={
         <button
           type="button"
           className={cn(ctlBtn, 'border-border bg-card text-foreground/90 hover:bg-accent hover:text-accent-foreground')}
-          title="标题与属性信息的显隐、位置、对齐、字号、粗细与颜色"
+          title="循环播放、全部静音、播放速度与背景音乐（面板保持打开）"
+          aria-label="播放设置"
+        >
+          <Play className="h-4 w-4" aria-hidden />
+          <span className="hidden sm:inline">播放</span>
+          <span className="inline-block min-w-[3ch] text-center text-[11px] font-semibold tabular-nums text-primary">
+            {s.rate}×
+          </span>
+        </button>
+      }
+    >
+      <PanelSection title="播放行为">
+        <div className="space-y-0.5">
+          <ToggleRow checked={s.loop} onChange={(v) => void updateSettings({ loop: v })} label="循环播放" />
+          <ToggleRow
+            checked={s.mutedAll}
+            onChange={(v) => void updateSettings({ muted: v })}
+            label="全部静音"
+            hint="视频原声"
+          />
+        </div>
+      </PanelSection>
+
+      <PanelSection title="播放速度" hint={`${s.rate}×`}>
+        <div className="grid grid-cols-5 gap-1">
+          {[0.5, 1, 1.25, 1.5, 2].map((r) => (
+            <ChoiceButton
+              key={r}
+              active={r === s.rate}
+              onClick={() => void updateSettings({ playbackRate: r })}
+              title={r === 1 ? '常速' : `${r} 倍速`}
+              className="tabular-nums"
+            >
+              {r === 1 ? '1×' : r}
+            </ChoiceButton>
+          ))}
+        </div>
+      </PanelSection>
+
+      <PanelSection title="背景音乐" hint={s.bgm ? '已设置' : '未设置'}>
+        {s.bgm ? (
+          <>
+            <div className="mb-2 flex items-center gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2 py-1.5 text-[11px] text-muted-foreground">
+              <Music className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              <span className="min-w-0 flex-1 truncate" title={s.bgm.originalName}>
+                {s.bgm.originalName}
+              </span>
+            </div>
+            <RangeLine label={<span className="flex items-center gap-1"><Volume2 className="h-3.5 w-3.5" aria-hidden />音量</span>} value={`${s.bgmVolume}%`}>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={s.bgmVolume}
+                onChange={(e) => patchLocal({ bgmVolume: Number(e.target.value) })}
+                onPointerUp={() => void updateSettings({ bgmVolume: s.bgmVolume })}
+                onKeyUp={() => void updateSettings({ bgmVolume: s.bgmVolume })}
+                aria-label="背景音乐音量"
+                className="w-full accent-[var(--primary)]"
+              />
+            </RangeLine>
+            <div className="mt-2 grid grid-cols-2 gap-1.5">
+              <ChoiceButton active={false} onClick={onBgmClick} title="更换背景音乐">
+                <Music className="h-3.5 w-3.5" aria-hidden />
+                {bgmUploading ? '上传中…' : '换一首'}
+              </ChoiceButton>
+              <ChoiceButton active={false} onClick={onRemoveBgm} title="移除背景音乐" className="text-destructive">
+                移除
+              </ChoiceButton>
+            </div>
+          </>
+        ) : (
+          <ChoiceButton
+            active={false}
+            onClick={onBgmClick}
+            title="上传背景音乐：支持 mp3、wav、flac、m4a 等，50MB 内"
+            className="w-full"
+          >
+            <Music className="h-3.5 w-3.5" aria-hidden />
+            {bgmUploading ? '上传中…' : '上传背景音乐'}
+          </ChoiceButton>
+        )}
+      </PanelSection>
+
+      <PanelSection title="备场重置" hint="录屏前归零">
+        <div className="grid grid-cols-2 gap-1.5">
+          <ChoiceButton active={false} onClick={() => onResetAll(false)}>
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+            归零并暂停
+          </ChoiceButton>
+          <ChoiceButton active={false} onClick={() => onResetAll(true)}>
+            <Play className="h-3.5 w-3.5" aria-hidden />
+            归零并播放
+          </ChoiceButton>
+        </div>
+      </PanelSection>
+    </SettingsPopover>
+  );
+}
+
+/* ============================== 标题下拉 ============================== */
+
+export function TitleMenu({ s, updateSettings, control, patchLocal }: MenuBase & {
+  /** 本地即时更新（不发请求）：字号/字重滑块拖动预览、松手才提交 */
+  patchLocal: (partial: Partial<WallSettings>) => void;
+}) {
+  return (
+    <SettingsPopover
+      id="title"
+      control={control}
+      trigger={
+        <button
+          type="button"
+          className={cn(ctlBtn, 'border-border bg-card text-foreground/90 hover:bg-accent hover:text-accent-foreground')}
+          title="标题与属性信息的显隐、位置、对齐、字号、粗细与颜色（面板保持打开）"
           aria-label="标题设置"
         >
           <Type className="h-4 w-4" aria-hidden />
           <span className="hidden sm:inline">标题</span>
         </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-[12rem] border-border bg-card">
-        <DropdownMenuCheckboxItem
-          checked={s.showTitles}
-          onCheckedChange={(v) => void updateSettings({ showTitles: v === true })}
-          className="text-[13px]"
-        >
-          显示标题
-        </DropdownMenuCheckboxItem>
-        <DropdownMenuCheckboxItem
-          checked={s.showInfo}
-          onCheckedChange={(v) => void updateSettings({ showInfo: v === true })}
-          className="text-[13px]"
-        >
-          显示属性信息
-        </DropdownMenuCheckboxItem>
-        <DropdownMenuCheckboxItem
-          checked={s.showIndex}
-          onCheckedChange={(v) => void updateSettings({ showIndex: v === true })}
-          className="text-[13px]"
-        >
-          显示位置编号
-        </DropdownMenuCheckboxItem>
-        {/* 提示词与署名（矩阵下方，录屏入镜用） */}
-        <DropdownMenuSeparator />
-        <DropdownMenuCheckboxItem
-          checked={s.showPrompt}
-          onCheckedChange={(v) => void updateSettings({ showPrompt: v === true })}
-          className="text-[13px]"
-        >
-          显示提示词
-        </DropdownMenuCheckboxItem>
-        <DropdownMenuCheckboxItem
-          checked={s.showByline}
-          onCheckedChange={(v) => void updateSettings({ showByline: v === true })}
-          className="text-[13px]"
-        >
-          显示署名
-        </DropdownMenuCheckboxItem>
-        <DropdownMenuSeparator />
-        {/* 标题格式（全局同步） */}
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger disabled={!s.showTitles} className="text-[13px]">
-            <AlignCenter className="mr-1.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-            标题对齐
-            <span className="ml-auto pl-2 text-[11px] text-muted-foreground">
-              {s.titleAlign === 'left' ? '居左' : s.titleAlign === 'right' ? '居右' : '居中'}
-            </span>
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="min-w-[8rem] border-border bg-card">
-            {TITLE_ALIGNS.map((a) => (
-              <DropdownMenuItem
-                key={a}
-                onClick={() => void updateSettings({ titleAlign: a })}
-                className={cn('text-[13px]', a === s.titleAlign && 'font-semibold text-primary')}
-              >
-                {a === 'left' ? (
-                  <AlignLeft className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-                ) : a === 'right' ? (
-                  <AlignRight className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-                ) : (
-                  <AlignCenter className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-                )}
-                {a === 'left' ? '居左' : a === 'right' ? '居右' : '居中'}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger disabled={!s.showTitles} className="text-[13px]">
-            <Type className="mr-1.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-            标题字号
-            <span className="ml-auto pl-2 text-[11px] tabular-nums text-muted-foreground">
-              {s.titleFontSize}px
-            </span>
-          </DropdownMenuSubTrigger>
-          {/* onSelect preventDefault 保持菜单展开，可连续点按微调 */}
-          <DropdownMenuSubContent className="min-w-[13rem] border-border bg-card">
-            {/* 常用字号快捷档：一键跳档（16→96 只需一点） */}
-            <div className="grid grid-cols-4 gap-1 px-2 pb-1 pt-1" role="group" aria-label="常用字号快捷档">
-              {TITLE_FONT_PRESETS.map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  onClick={() => void updateSettings({ titleFontSize: n })}
-                  aria-pressed={s.titleFontSize === n}
-                  className={cn(
-                    'rounded-md px-1 py-1 text-[12px] font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
-                    s.titleFontSize === n
-                      ? 'bg-primary/15 text-primary'
-                      : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-                  )}
-                >
-                  {n}px
-                </button>
-              ))}
-            </div>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onSelect={(e) => {
-                e.preventDefault();
-                void updateSettings({ titleFontSize: Math.max(TITLE_FONT_MIN, s.titleFontSize - 1) });
-              }}
-              disabled={s.titleFontSize <= TITLE_FONT_MIN}
-              className="text-[13px]"
+      }
+    >
+      <PanelSection title="显示项">
+        <div className="space-y-0.5">
+          <ToggleRow checked={s.showTitles} onChange={(v) => void updateSettings({ showTitles: v })} label="显示标题" />
+          <ToggleRow checked={s.showInfo} onChange={(v) => void updateSettings({ showInfo: v })} label="显示属性信息" />
+          <ToggleRow checked={s.showIndex} onChange={(v) => void updateSettings({ showIndex: v })} label="显示位置编号" />
+          <ToggleRow checked={s.showPrompt} onChange={(v) => void updateSettings({ showPrompt: v })} label="显示提示词" />
+          <ToggleRow checked={s.showByline} onChange={(v) => void updateSettings({ showByline: v })} label="显示署名" />
+        </div>
+      </PanelSection>
+
+      <PanelSection title="标题格式" hint="立即生效">
+        <p className="mb-1 text-[11px] text-muted-foreground/80">对齐</p>
+        <div className="grid grid-cols-3 gap-1">
+          {TITLE_ALIGNS.map((a) => (
+            <ChoiceButton
+              key={a}
+              active={a === s.titleAlign}
+              onClick={() => void updateSettings({ titleAlign: a })}
+              title={a === 'left' ? '居左' : a === 'right' ? '居右' : '居中'}
             >
-              <Minus className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-              减小字号
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={(e) => {
-                e.preventDefault();
-                void updateSettings({ titleFontSize: Math.min(TITLE_FONT_MAX, s.titleFontSize + 1) });
-              }}
-              disabled={s.titleFontSize >= TITLE_FONT_MAX}
-              className="text-[13px]"
+              {a === 'left' ? (
+                <AlignLeft className="h-3.5 w-3.5" aria-hidden />
+              ) : a === 'right' ? (
+                <AlignRight className="h-3.5 w-3.5" aria-hidden />
+              ) : (
+                <AlignCenter className="h-3.5 w-3.5" aria-hidden />
+              )}
+              {a === 'left' ? '居左' : a === 'right' ? '居右' : '居中'}
+            </ChoiceButton>
+          ))}
+        </div>
+
+        <p className="mb-1 mt-3 text-[11px] text-muted-foreground/80">位置</p>
+        <div className="grid grid-cols-3 gap-1">
+          {TITLE_POSITIONS.map((p) => (
+            <ChoiceButton
+              key={p}
+              active={p === s.titlePosition}
+              onClick={() => void updateSettings({ titlePosition: p })}
+              title={p === 'below' ? '内容下方' : p === 'above' ? '内容上方' : '内容顶部叠加'}
             >
-              <Plus className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-              增大字号
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onSelect={(e) => {
-                e.preventDefault();
-                void updateSettings({ titleFontSize: TITLE_FONT_DEFAULT });
-              }}
-              disabled={s.titleFontSize === TITLE_FONT_DEFAULT}
-              className="text-[13px]"
+              {p === 'overlay' ? (
+                <Layers className="h-3.5 w-3.5" aria-hidden />
+              ) : p === 'above' ? (
+                <ArrowUpToLine className="h-3.5 w-3.5" aria-hidden />
+              ) : (
+                <ArrowDownToLine className="h-3.5 w-3.5" aria-hidden />
+              )}
+              {p === 'below' ? '下方' : p === 'above' ? '上方' : '叠加'}
+            </ChoiceButton>
+          ))}
+        </div>
+
+        <RangeLine label="字号" value={`${s.titleFontSize}px`}>
+          <input
+            type="range"
+            min={TITLE_FONT_MIN}
+            max={TITLE_FONT_MAX}
+            step={1}
+            value={s.titleFontSize}
+            onChange={(e) => patchLocal({ titleFontSize: Number(e.target.value) })}
+            onPointerUp={() => void updateSettings({ titleFontSize: s.titleFontSize })}
+            onKeyUp={() => void updateSettings({ titleFontSize: s.titleFontSize })}
+            aria-label="标题字号"
+            className="w-full accent-[var(--primary)]"
+          />
+        </RangeLine>
+        <div className="mt-1 grid grid-cols-4 gap-1">
+          {TITLE_FONT_PRESETS.map((n) => (
+            <ChoiceButton
+              key={n}
+              active={s.titleFontSize === n}
+              onClick={() => void updateSettings({ titleFontSize: n })}
+              className="tabular-nums"
             >
-              恢复默认（{TITLE_FONT_DEFAULT}px）
-            </DropdownMenuItem>
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger disabled={!s.showTitles} className="text-[13px]">
-            {s.titlePosition === 'overlay' ? (
-              <Layers className="mr-1.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-            ) : s.titlePosition === 'above' ? (
-              <ArrowUpToLine className="mr-1.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-            ) : (
-              <ArrowDownToLine className="mr-1.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-            )}
-            标题位置
-            <span className="ml-auto pl-2 text-[11px] text-muted-foreground">
-              {s.titlePosition === 'overlay' ? '顶部叠加' : s.titlePosition === 'above' ? '内容上方' : '内容下方'}
-            </span>
-          </DropdownMenuSubTrigger>
-          {/* 三种位置排他显示：below = 下方编辑框；above = 内容上方独立标题带（不遮内容）；overlay = 内容顶部叠加（点击可编辑） */}
-          <DropdownMenuSubContent className="min-w-[9rem] border-border bg-card">
-            {TITLE_POSITIONS.map((p) => (
-              <DropdownMenuItem
-                key={p}
-                onClick={() => void updateSettings({ titlePosition: p })}
-                className={cn('text-[13px]', p === s.titlePosition && 'font-semibold text-primary')}
-              >
-                {p === 'below' ? '内容下方（默认）' : p === 'above' ? '内容上方' : '内容顶部叠加'}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger disabled={!s.showTitles} className="text-[13px]">
-            <Bold className="mr-1.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-            标题粗细
-            <span className="ml-auto pl-2 text-[11px] tabular-nums text-muted-foreground">
-              {s.titleWeight} {weightLabel(s.titleWeight)}
-            </span>
-          </DropdownMenuSubTrigger>
-          {/* 字重自由调节（100-900 步进 100）：滑杆拖动本地预览、松手才提交（与水印不透明度同交互）；
-              快捷档一键跳档 + 恢复默认，旧三档枚举已迁移为数值 */}
-          <DropdownMenuSubContent className="min-w-[13rem] border-border bg-card">
-            <div className="px-2 py-2">
-              <div className="mb-1 flex items-center justify-between text-[12px] text-muted-foreground">
-                <span>字重</span>
-                <span className="tabular-nums" style={{ fontWeight: s.titleWeight }}>
-                  {s.titleWeight} · {weightLabel(s.titleWeight)}
-                </span>
-              </div>
-              <input
-                type="range"
-                min={TITLE_WEIGHT_MIN}
-                max={TITLE_WEIGHT_MAX}
-                step={TITLE_WEIGHT_STEP}
-                value={s.titleWeight}
-                onChange={(e) => patchLocal({ titleWeight: Number(e.target.value) })}
-                onPointerUp={() => void updateSettings({ titleWeight: s.titleWeight })}
-                onKeyUp={() => void updateSettings({ titleWeight: s.titleWeight })}
-                aria-label="标题字重"
-                className="w-full accent-[var(--primary)]"
-              />
-              <div className="mt-2 grid grid-cols-5 gap-1" role="group" aria-label="常用字重快捷档">
-                {TITLE_WEIGHT_PRESETS.map((w) => (
-                  <button
-                    key={w}
-                    type="button"
-                    onClick={() => void updateSettings({ titleWeight: w })}
-                    aria-pressed={s.titleWeight === w}
-                    style={{ fontWeight: w }}
-                    className={cn(
-                      'rounded-md px-1 py-1 text-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
-                      s.titleWeight === w
-                        ? 'bg-primary/15 text-primary'
-                        : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-                    )}
-                  >
-                    {weightLabel(w)}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onSelect={(e) => {
-                e.preventDefault();
-                void updateSettings({ titleWeight: 400 });
-              }}
-              disabled={s.titleWeight === 400}
-              className="text-[13px]"
+              {n}
+            </ChoiceButton>
+          ))}
+        </div>
+        <div className="mt-1.5 grid grid-cols-[1fr_auto_1fr] gap-1">
+          <ChoiceButton
+            active={false}
+            onClick={() => void updateSettings({ titleFontSize: Math.max(TITLE_FONT_MIN, s.titleFontSize - 1) })}
+            title="减小字号"
+          >
+            <Minus className="h-3.5 w-3.5" aria-hidden />
+          </ChoiceButton>
+          <ChoiceButton
+            active={s.titleFontSize === TITLE_FONT_DEFAULT}
+            onClick={() => void updateSettings({ titleFontSize: TITLE_FONT_DEFAULT })}
+            title={`恢复默认 ${TITLE_FONT_DEFAULT}px`}
+          >
+            默认
+          </ChoiceButton>
+          <ChoiceButton
+            active={false}
+            onClick={() => void updateSettings({ titleFontSize: Math.min(TITLE_FONT_MAX, s.titleFontSize + 1) })}
+            title="增大字号"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden />
+          </ChoiceButton>
+        </div>
+      </PanelSection>
+
+      <PanelSection title="标题粗细" hint={`${s.titleWeight} ${weightLabel(s.titleWeight)}`}>
+        <input
+          type="range"
+          min={TITLE_WEIGHT_MIN}
+          max={TITLE_WEIGHT_MAX}
+          step={TITLE_WEIGHT_STEP}
+          value={s.titleWeight}
+          onChange={(e) => patchLocal({ titleWeight: Number(e.target.value) })}
+          onPointerUp={() => void updateSettings({ titleWeight: s.titleWeight })}
+          onKeyUp={() => void updateSettings({ titleWeight: s.titleWeight })}
+          aria-label="标题字重"
+          className="w-full accent-[var(--primary)]"
+        />
+        <div className="mt-2 grid grid-cols-5 gap-1">
+          {TITLE_WEIGHT_PRESETS.map((w) => (
+            <ChoiceButton
+              key={w}
+              active={s.titleWeight === w}
+              onClick={() => void updateSettings({ titleWeight: w })}
+              title={weightLabel(w)}
+              className="px-0"
             >
-              恢复默认（400 常规）
-            </DropdownMenuItem>
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger disabled={!s.showTitles} className="text-[13px]">
-            <Palette className="mr-1.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-            标题颜色
-            <span
-              aria-hidden
-              className="ml-auto inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-border"
-              style={{
-                background:
-                  s.titleColor === TITLE_COLOR_DEFAULT
-                    ? 'linear-gradient(135deg, #fff 0%, #fff 50%, #171717 50%, #171717 100%)'
-                    : s.titleColor,
-              }}
-            />
-          </DropdownMenuSubTrigger>
-          {/* 色板白名单（防任意 CSS 注入）；跟随主题 = below 用前景色 / overlay 用白色+投影 */}
-          <DropdownMenuSubContent className="min-w-[9rem] border-border bg-card">
-            <DropdownMenuItem
-              onClick={() => void updateSettings({ titleColor: TITLE_COLOR_DEFAULT })}
-              className={cn('text-[13px]', s.titleColor === TITLE_COLOR_DEFAULT && 'font-semibold text-primary')}
+              <span style={{ fontWeight: w }}>{weightLabel(w)}</span>
+            </ChoiceButton>
+          ))}
+        </div>
+      </PanelSection>
+
+      <PanelSection title="标题颜色" hint={s.titleColor === TITLE_COLOR_DEFAULT ? '跟随主题' : s.titleColor}>
+        <div className="grid grid-cols-5 gap-2">
+          {TITLE_COLOR_PALETTE.map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => void updateSettings({ titleColor: c })}
+              aria-label={`标题颜色 ${c}`}
+              aria-pressed={s.titleColor === c}
+              title={c}
+              className={cn(
+                'flex h-7 items-center justify-center rounded-md border transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
+                s.titleColor === c ? 'scale-105 border-primary ring-1 ring-primary' : 'border-border/70 hover:scale-105',
+              )}
+              style={{ background: c }}
             >
-              跟随主题
-            </DropdownMenuItem>
-            {TITLE_COLOR_PALETTE.map((c) => (
-              <DropdownMenuItem
-                key={c}
-                onClick={() => void updateSettings({ titleColor: c })}
-                className={cn('text-[13px]', s.titleColor === c && 'font-semibold text-primary')}
-              >
-                <span
-                  aria-hidden
-                  className="mr-1.5 inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-border"
-                  style={{ background: c }}
-                />
-                {c}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-      </DropdownMenuContent>
-    </DropdownMenu>
+              {s.titleColor === c && <Check className="h-3.5 w-3.5 text-white drop-shadow" strokeWidth={3} aria-hidden />}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => void updateSettings({ titleColor: TITLE_COLOR_DEFAULT })}
+          aria-pressed={s.titleColor === TITLE_COLOR_DEFAULT}
+          className={cn(
+            'mt-1.5 flex h-8 w-full items-center justify-center gap-1.5 rounded-md border text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
+            s.titleColor === TITLE_COLOR_DEFAULT
+              ? 'border-primary bg-primary/15 text-primary'
+              : 'border-border bg-muted/40 text-muted-foreground hover:text-foreground',
+          )}
+        >
+          <Palette className="h-3.5 w-3.5" aria-hidden />
+          跟随主题
+        </button>
+      </PanelSection>
+    </SettingsPopover>
   );
 }
 
 /* ============================== 填充下拉 ============================== */
 
-export function FillMenu({ s, updateSettings }: MenuBase) {
+export function FillMenu({ s, updateSettings, control }: MenuBase) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+    <SettingsPopover
+      id="fill"
+      control={control}
+      trigger={
         <button
           type="button"
           className={cn(ctlBtn, 'border-border bg-card text-foreground/90 hover:bg-accent hover:text-accent-foreground')}
-          title="黑边填充方式：留黑边 / 模糊填充 / 铺满裁切（铺满会等比放大裁掉超出部分）"
+          title="黑边填充方式：留黑边 / 模糊填充 / 铺满裁切（面板保持打开）"
           aria-label="黑边填充设置"
         >
           {s.letterboxFill === 'cover' ? (
@@ -537,26 +539,47 @@ export function FillMenu({ s, updateSettings }: MenuBase) {
             {s.letterboxFill === 'cover' ? '铺满' : s.letterboxFill === 'blur' ? '模糊' : '黑边'}
           </span>
         </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-[13rem] border-border bg-card">
-        {LETTERBOX_FILLS.map((f) => (
-          <DropdownMenuItem
-            key={f}
-            onClick={() => void updateSettings({ letterboxFill: f })}
-            className={cn('text-[13px]', f === s.letterboxFill && 'font-semibold text-primary')}
-          >
-            {f === 'cover' ? (
-              <Crop className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-            ) : f === 'blur' ? (
-              <Droplets className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-            ) : (
-              <Expand className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-            )}
-            {f === 'cover' ? '铺满裁切（无黑边）' : f === 'blur' ? '模糊填充' : '留黑边（默认）'}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      }
+    >
+      <PanelSection title="黑边填充" hint="仅视频 / 图片">
+        <div className="space-y-1">
+          {LETTERBOX_FILLS.map((f) => {
+            const active = f === s.letterboxFill;
+            return (
+              <button
+                key={f}
+                type="button"
+                onClick={() => void updateSettings({ letterboxFill: f })}
+                aria-pressed={active}
+                className={cn(
+                  'flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
+                  active
+                    ? 'border-primary bg-primary/10 text-primary'
+                    : 'border-border bg-muted/30 text-foreground/85 hover:bg-accent',
+                )}
+              >
+                {f === 'cover' ? (
+                  <Crop className="h-4 w-4 shrink-0" aria-hidden />
+                ) : f === 'blur' ? (
+                  <Droplets className="h-4 w-4 shrink-0" aria-hidden />
+                ) : (
+                  <Expand className="h-4 w-4 shrink-0" aria-hidden />
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13px] font-semibold">
+                    {f === 'cover' ? '铺满裁切' : f === 'blur' ? '模糊填充' : '留黑边'}
+                  </span>
+                  <span className="block text-[10px] font-normal text-muted-foreground">
+                    {f === 'cover' ? '等比放大铺满，裁掉超出部分' : f === 'blur' ? '同源画面放大模糊作背景' : '保持原始比例，不裁切'}
+                  </span>
+                </span>
+                {active && <Check className="h-4 w-4 shrink-0" strokeWidth={3} aria-hidden />}
+              </button>
+            );
+          })}
+        </div>
+      </PanelSection>
+    </SettingsPopover>
   );
 }
 
@@ -565,6 +588,7 @@ export function FillMenu({ s, updateSettings }: MenuBase) {
 export function WatermarkMenu({
   s,
   updateSettings,
+  control,
   patchLocal,
   onEditText,
 }: MenuBase & {
@@ -572,43 +596,49 @@ export function WatermarkMenu({
   onEditText: () => void;
 }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+    <SettingsPopover
+      id="watermark"
+      control={control}
+      trigger={
         <button
           type="button"
           className={cn(
             ctlBtn,
             'border-violet-500/40 bg-violet-500/10 text-violet-600 hover:bg-violet-500/20 dark:text-violet-400',
           )}
-          title="水印：防伪标志盖在视频区上方缓慢巡游（点击设置）"
+          title="水印：防伪标志盖在视频区上方缓慢巡游（面板保持打开）"
           aria-label="水印设置"
         >
           <Stamp className="h-4 w-4" aria-hidden />
           <span>水印</span>
           {s.wmShow && <span className="h-1.5 w-1.5 rounded-full bg-violet-500 dark:bg-violet-400" aria-hidden />}
         </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-64 border-border bg-card">
-        <DropdownMenuCheckboxItem
-          checked={s.wmShow}
-          onCheckedChange={(v) => {
-            void updateSettings({ showWatermark: v === true });
-            /* 首次开启且还没设文字：直接带出文字编辑，避免空水印挂在屏幕上 */
-            if (v === true && !s.wmText) onEditText();
-          }}
-          className="text-[13px]"
+      }
+      contentClassName="w-[21rem]"
+    >
+      <PanelSection title="水印" hint={s.wmShow ? '已启用' : '未启用'}>
+        <div className="space-y-0.5">
+          <ToggleRow
+            checked={s.wmShow}
+            onChange={(v) => {
+              void updateSettings({ showWatermark: v });
+              /* 首次开启且还没设文字：直接带出文字编辑，避免空水印挂在屏幕上 */
+              if (v && !s.wmText) onEditText();
+            }}
+            label="启用水印"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={onEditText}
+          className="mt-1.5 flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-border bg-muted/40 text-[12px] font-semibold text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
         >
-          启用水印
-        </DropdownMenuCheckboxItem>
-        <DropdownMenuItem onClick={onEditText} className="text-[13px]">
           水印文字…
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <div className="px-2 py-2">
-          <div className="mb-1 flex items-center justify-between text-[12px] text-muted-foreground">
-            <span>字号</span>
-            <span className="tabular-nums">{s.wmFontSize}px</span>
-          </div>
+        </button>
+      </PanelSection>
+
+      <PanelSection title="外观">
+        <RangeLine label="字号" value={`${s.wmFontSize}px`}>
           <input
             type="range"
             min={WATERMARK_FONT_MIN}
@@ -621,54 +651,8 @@ export function WatermarkMenu({
             aria-label="水印字号"
             className="w-full accent-[var(--primary)]"
           />
-          <div className="mb-1 mt-3 flex items-center justify-between text-[12px] text-muted-foreground">
-            <span>颜色深浅</span>
-          </div>
-          <div className="flex gap-1" role="radiogroup" aria-label="水印颜色深浅">
-            {WATERMARK_COLORS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                role="radio"
-                aria-checked={s.wmColor === c}
-                onClick={() => void updateSettings({ watermarkColor: c })}
-                className={cn(
-                  'flex-1 rounded-md border px-1 py-1 text-[12px] transition-colors',
-                  s.wmColor === c
-                    ? 'border-violet-500/60 bg-violet-500/15 text-violet-600 dark:text-violet-300'
-                    : 'border-border/60 text-muted-foreground hover:bg-muted/60',
-                )}
-              >
-                {c === 'auto' ? '跟随主题' : c === 'white' ? '白' : '黑'}
-              </button>
-            ))}
-          </div>
-          <div className="mb-1 mt-3 flex items-center justify-between text-[12px] text-muted-foreground">
-            <span>巡游速度</span>
-          </div>
-          <div className="flex gap-1" role="radiogroup" aria-label="水印巡游速度">
-            {WATERMARK_SPEEDS.map((sp) => (
-              <button
-                key={sp}
-                type="button"
-                role="radio"
-                aria-checked={s.wmSpeed === sp}
-                onClick={() => void updateSettings({ watermarkSpeed: sp })}
-                className={cn(
-                  'flex-1 rounded-md border px-1 py-1 text-[12px] transition-colors',
-                  s.wmSpeed === sp
-                    ? 'border-violet-500/60 bg-violet-500/15 text-violet-600 dark:text-violet-300'
-                    : 'border-border/60 text-muted-foreground hover:bg-muted/60',
-                )}
-              >
-                {sp === 'slow' ? '慢' : sp === 'normal' ? '标准' : '快'}
-              </button>
-            ))}
-          </div>
-          <div className="mb-1 mt-3 flex items-center justify-between text-[12px] text-muted-foreground">
-            <span>不透明度</span>
-            <span className="tabular-nums">{s.wmOpacity}%</span>
-          </div>
+        </RangeLine>
+        <RangeLine label="不透明度" value={`${s.wmOpacity}%`}>
           <input
             type="range"
             min={WATERMARK_OPACITY_MIN}
@@ -681,40 +665,58 @@ export function WatermarkMenu({
             aria-label="水印不透明度"
             className="w-full accent-[var(--primary)]"
           />
-        </div>
-        <DropdownMenuSeparator />
-        <DropdownMenuCheckboxItem
-          checked={s.wmWeight === 'bold'}
-          onCheckedChange={(v) =>
-            void updateSettings({ watermarkFontWeight: v === true ? 'bold' : 'normal' })
-          }
-          className="text-[13px]"
-        >
-          加粗
-        </DropdownMenuCheckboxItem>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger className="text-[13px]">字体形式</DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="min-w-[9rem] border-border bg-card">
-            <DropdownMenuRadioGroup
-              value={s.wmFamily}
-              onValueChange={(v) => void updateSettings({ watermarkFontFamily: v as typeof s.wmFamily })}
+        </RangeLine>
+      </PanelSection>
+
+      <PanelSection title="颜色深浅">
+        <div className="grid grid-cols-3 gap-1">
+          {WATERMARK_COLORS.map((c) => (
+            <ChoiceButton
+              key={c}
+              active={s.wmColor === c}
+              onClick={() => void updateSettings({ watermarkColor: c })}
             >
-              <DropdownMenuRadioItem value="default" className="text-[13px]">
-                默认
-              </DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="serif" className="text-[13px]">
-                衬线
-              </DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="hand" className="text-[13px]">
-                手写
-              </DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="mono" className="text-[13px]">
-                等宽
-              </DropdownMenuRadioItem>
-            </DropdownMenuRadioGroup>
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-      </DropdownMenuContent>
-    </DropdownMenu>
+              {c === 'auto' ? '跟随主题' : c === 'white' ? '白' : '黑'}
+            </ChoiceButton>
+          ))}
+        </div>
+      </PanelSection>
+
+      <PanelSection title="巡游速度">
+        <div className="grid grid-cols-3 gap-1">
+          {WATERMARK_SPEEDS.map((sp) => (
+            <ChoiceButton
+              key={sp}
+              active={s.wmSpeed === sp}
+              onClick={() => void updateSettings({ watermarkSpeed: sp })}
+            >
+              {sp === 'slow' ? '慢' : sp === 'normal' ? '标准' : '快'}
+            </ChoiceButton>
+          ))}
+        </div>
+      </PanelSection>
+
+      <PanelSection title="字体">
+        <div className="grid grid-cols-4 gap-1">
+          {(['default', 'serif', 'hand', 'mono'] as const).map((f) => (
+            <ChoiceButton
+              key={f}
+              active={s.wmFamily === f}
+              onClick={() => void updateSettings({ watermarkFontFamily: f })}
+              className="px-0"
+            >
+              {f === 'default' ? '默认' : f === 'serif' ? '衬线' : f === 'hand' ? '手写' : '等宽'}
+            </ChoiceButton>
+          ))}
+        </div>
+        <div className="mt-1.5">
+          <ToggleRow
+            checked={s.wmWeight === 'bold'}
+            onChange={(v) => void updateSettings({ watermarkFontWeight: v ? 'bold' : 'normal' })}
+            label="加粗"
+          />
+        </div>
+      </PanelSection>
+    </SettingsPopover>
   );
 }

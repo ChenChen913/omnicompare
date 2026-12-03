@@ -192,22 +192,29 @@ export function useAutoFit(args: {
      - 提示词内容增高（field-sizing 自适应）→ 区域自身 RO 触发并派发 resize，
        让 autoFit 重测 avail（main 高度被 flex 约束，自身增高不会触发 main 的 RO）。 */
   useEffect(() => {
-    const { wallRef, promptBarRef } = refs;
-    const wall = wallRef.current;
+    const { wallRef, promptBarRef, mainRef } = refs;
     const bar = promptBarRef.current;
-    if (!wall || !bar) return;
+    if (!bar) return;
     const sync = () => {
-      const w = Math.round(wall.getBoundingClientRect().width);
+      const wall = wallRef.current;
+      let w = wall ? Math.round(wall.getBoundingClientRect().width) : 0;
+      if (w <= 0 && mainRef.current) {
+        const ms = getComputedStyle(mainRef.current);
+        w = Math.round(
+          mainRef.current.clientWidth - (parseFloat(ms.paddingLeft) || 0) - (parseFloat(ms.paddingRight) || 0),
+        );
+      }
       if (w > 0) setElementWidth(bar, w);
       // 区域/墙尺寸变化都可能改变 autoFit 的可用空间，通知重测（无 autoFit 时 measure 不挂载，事件无人监听，零成本）
       window.dispatchEvent(new Event('resize'));
     };
     sync();
     const ro = new ResizeObserver(sync);
-    ro.observe(wall);
+    if (wallRef.current) ro.observe(wallRef.current);
+    if (mainRef.current) ro.observe(mainRef.current);
     ro.observe(bar);
     return () => ro.disconnect();
-  }, [refs, view, filledCount, promptVisible]);
+  }, [refs, view, filledCount, promptVisible, fitActive]);
 
   /* 水印蒙版层对齐视频墙：巡游范围 = 墙的实际渲染区域（单视频=单卡、多视频=整墙），
      而不是整个内容区（避免巡到墙外空白处）。墙尺寸/位置变化（增删内容、autoFit 求解、
@@ -241,7 +248,7 @@ export function useAutoFit(args: {
       window.removeEventListener('resize', sync);
       window.removeEventListener('scroll', sync, true);
     };
-  }, [refs, wmVisible, view, filledCount, mode]);
+  }, [refs, wmVisible, view, filledCount, mode, fitActive]);
 
   return fitWidth;
 }

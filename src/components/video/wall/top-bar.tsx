@@ -32,6 +32,7 @@ import {
   UploadCloud,
   Video,
 } from 'lucide-react';
+import { useState } from 'react';
 import { cn } from '@/lib/utils';
 import {
   Layout,
@@ -59,6 +60,7 @@ import { ctlBtn, Divider, STATUS_META } from './shared';
 import { WallSettings } from './use-wall-settings';
 import { LayoutPopover } from './top-bar-layout';
 import { FillMenu, PlaybackMenu, TitleMenu, WatermarkMenu } from './top-bar-menus';
+import { SettingsPanelId } from './settings-popover';
 import { AuthBadge } from './auth-badge';
 
 export interface TopBarProps {
@@ -133,6 +135,9 @@ export function TopBar(props: TopBarProps) {
     htmlPaused, onHtmlSyncStart, onHtmlPause, onHtmlResume, onHtmlRestart, onEnterRecord,
   } = props;
   const s = settings;
+  /** 顶栏同一时间只允许一个设置面板打开；null = 全部关闭 */
+  const [openPanel, setOpenPanel] = useState<SettingsPanelId | null>(null);
+  const panelControl = { openPanel, setOpenPanel };
 
   return (
     <header ref={headerRef} className="sticky top-0 z-40 border-b border-border/70 bg-background/85 backdrop-blur">
@@ -355,6 +360,7 @@ export function TopBar(props: TopBarProps) {
           {/* 布局弹层：内容位数量 / 矩阵 / 比例 / 自动适配 / 整体大小 / 页面缩放（top-bar-layout.tsx） */}
           {view === 'workspace' && (
             <LayoutPopover
+              control={panelControl}
               busy={busy}
               count={count}
               layout={layout}
@@ -373,6 +379,7 @@ export function TopBar(props: TopBarProps) {
           {/* 播放下拉（拆分按钮 1/3）：循环/静音/重置/倍速/背景音乐；纯 HTML 项目隐藏（top-bar-menus.tsx） */}
           {view === 'workspace' && hasVideo && (
             <PlaybackMenu
+              control={panelControl}
               s={s}
               updateSettings={updateSettings}
               patchLocal={patchLocal}
@@ -385,12 +392,12 @@ export function TopBar(props: TopBarProps) {
 
           {/* 标题下拉（拆分按钮 2/3）：显隐 + 位置/对齐/字号/粗细/颜色五组全局格式 */}
           {view === 'workspace' && (
-            <TitleMenu s={s} updateSettings={updateSettings} patchLocal={patchLocal} />
+            <TitleMenu control={panelControl} s={s} updateSettings={updateSettings} patchLocal={patchLocal} />
           )}
 
           {/* 黑边填充下拉（拆分按钮 3/3）：仅视频/图片项目显示 */}
           {view === 'workspace' && (hasVideo || hasImage) && (
-            <FillMenu s={s} updateSettings={updateSettings} />
+            <FillMenu control={panelControl} s={s} updateSettings={updateSettings} />
           )}
 
           {view === 'workspace' && (
@@ -425,7 +432,7 @@ export function TopBar(props: TopBarProps) {
               </button>
 
               {/* 水印（防伪）：完整功能面板挂在顶栏按钮上 */}
-              <WatermarkMenu s={s} updateSettings={updateSettings} patchLocal={patchLocal} onEditText={onEditWatermarkText} />
+              <WatermarkMenu control={panelControl} s={s} updateSettings={updateSettings} patchLocal={patchLocal} onEditText={onEditWatermarkText} />
 
               {/* 录屏模式（锁定控件）：cyan 青色系 */}
               <button
