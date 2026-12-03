@@ -126,7 +126,7 @@ export function VideoWall() {
   const [pendingCount, setPendingCount] = useState<number | null>(null);
   /** studio = 管理（全部控件 + 侧栏 + 顶栏）；focus = 观看（顶栏整体隐藏 + 满幅网格） */
   const [mode, setMode] = useState<'studio' | 'focus'>('studio');
-  /** 专注模式展示方式：matrix = 原有矩阵同屏；single = 逐个视频占满可用区域 */
+  /** 专注模式展示方式：matrix = 原有矩阵同屏；single = 逐个视频按原始比例适配显示 */
   const [focusDisplay, setFocusDisplay] = useState<'matrix' | 'single'>('matrix');
   /** workspace = 内容矩阵；library = 项目库（侧栏「库」入口，SPA 内切换） */
   const [view, setView] = useState<'workspace' | 'library'>('workspace');
@@ -1740,7 +1740,7 @@ export function VideoWall() {
   /* ---------- 自动适配视口（autoFit，含提示词栏宽/水印层对齐） ---------- */
   const promptVisible = view === 'workspace' && filledCount > 0 && (settings.showPrompt || settings.showByline);
   const wmVisible = view === 'workspace' && filledCount > 0 && settings.wmShow;
-  /** 逐个模式由播放器自身 object-contain 适配，不再让 autoFit 测量不存在的矩阵 */
+  /** 逐个模式由播放器自身按源比例适配，不再让 autoFit 测量不存在的矩阵 */
   const isSingleFocus = mode === 'focus' && !recording && focusDisplay === 'single' && focusQueue.length > 0;
   const fitActive = !recording && (mode === 'studio' ? settings.autoFit : focusDisplay === 'matrix');
   const fitWidth = useAutoFit({
@@ -1945,22 +1945,21 @@ export function VideoWall() {
             <button
               type="button"
               onClick={toggleFocusDisplay}
-              title={focusDisplay === 'matrix' ? '切换到逐个播放：视频依次占满专注区域' : '返回矩阵模式：恢复多视频并排'}
+              title={focusDisplay === 'matrix' ? '切换到逐个播放' : '返回矩阵模式'}
               aria-label={focusDisplay === 'matrix' ? '切换到逐个播放' : '返回矩阵模式'}
               aria-pressed={focusDisplay === 'single'}
               className={cn(
-                'pointer-events-auto flex h-11 items-center gap-1.5 rounded-full border px-3 text-[12px] font-semibold shadow-lg backdrop-blur transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
+                'pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full border shadow-lg backdrop-blur transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
                 focusDisplay === 'single'
                   ? 'border-primary/50 bg-primary/20 text-primary opacity-90 hover:bg-primary/30 hover:opacity-100'
-                  : 'border-border/60 bg-card/75 text-muted-foreground opacity-80 hover:bg-card hover:text-foreground hover:opacity-100',
+                  : 'border-border/60 bg-card/70 text-muted-foreground opacity-40 hover:bg-card hover:text-foreground hover:opacity-100',
               )}
             >
               {focusDisplay === 'single' ? (
-                <LayoutGrid className="h-4 w-4" aria-hidden />
+                <LayoutGrid className="h-[18px] w-[18px]" aria-hidden />
               ) : (
-                <Maximize2 className="h-4 w-4" aria-hidden />
+                <Maximize2 className="h-[18px] w-[18px]" aria-hidden />
               )}
-              {focusDisplay === 'single' ? '矩阵' : '逐个'}
             </button>
           )}
 
@@ -1996,7 +1995,9 @@ export function VideoWall() {
       {/* 主区：Studio 含左侧栏，Focus 满幅无上限（大屏墙可生长至视口宽）；两模式复用同一网格，切换不重建视频元素 */}
       <div
         className={cn(
-          'mx-auto flex w-full flex-1 gap-5 px-3 sm:px-6',
+          'mx-auto flex w-full flex-1 gap-5',
+          // 逐个视频专注模式：去掉外层内边距，由播放器自身把标题/视频/控制条居中排布
+          isSingleFocus ? 'px-0 py-0' : 'px-3 sm:px-6',
           // 专注模式解除 max-w 上限：屏幕宽于 1800px 时墙不再被卡在中间留大边，
           // 由 autoFit 求解器按高度约束在满幅与恰好同屏之间取值
           mode === 'focus' ? 'max-w-none' : !sidebarOpen ? 'max-w-[1800px]' : 'max-w-[1400px]',
@@ -2057,7 +2058,7 @@ export function VideoWall() {
           className={cn(
             // focus 下 flex-col：网格 my-auto 垂直居中；studio 保持块级布局零变化
             'relative min-w-0 flex-1 transition-opacity duration-300',
-            mode === 'focus' ? 'flex flex-col py-3 sm:py-4' : 'py-4 sm:py-7',
+            mode === 'focus' ? (isSingleFocus ? 'flex flex-col py-0' : 'flex flex-col py-3 sm:py-4') : 'py-4 sm:py-7',
             recording && 'fixed inset-0 z-[60] flex items-center justify-center bg-black py-0',
             switching && 'pointer-events-none opacity-45',
           )}
@@ -2113,6 +2114,10 @@ export function VideoWall() {
               muted={settings.mutedAll}
               playbackRate={settings.rate}
               showTitles={settings.showTitles}
+              titleAlign={settings.titleAlign}
+              titleFontSize={settings.titleFontSize}
+              titleWeight={settings.titleWeight}
+              titleColor={settings.titleColor}
               wallRef={wallRef}
             />
           ) : (

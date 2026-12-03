@@ -257,7 +257,7 @@ async function main() {
     const mediaExpr = PASSWORD
       ? '[...document.images].some(i=>i.src.includes("/api/files/") && i.src.includes("ct=") && i.naturalWidth>0)'
       : '[...document.images].some(i=>i.src.includes("/api/files/") && i.naturalWidth>0)';
-    check('媒体图片加载成功（鉴权实例带内容令牌）', await evalJs(mediaExpr));
+    check('媒体图片加载成功（鉴权实例带内容令牌）', await waitFor(mediaExpr));
     check('评分徽标显示 4', (await evalJs('document.querySelector("[aria-label^=\\"位置 1 的评测\\"]")?.innerText.trim()')) === '4');
 
     await evalJs('document.querySelector("[aria-label^=\\"位置 1 的评测\\"]").click()');
@@ -402,7 +402,15 @@ async function main() {
     await evalJs(`document.querySelector('button[aria-label="进入专注模式"]')?.click()`);
     await sleep(600);
     check('专注模式默认矩阵', (await evalJs(`!document.querySelector('[data-focus-single]') && document.querySelectorAll('video[aria-label^="位置 "]').length`)) === 4);
-    check('右下角有逐个播放入口', await evalJs(`!!document.querySelector('button[aria-label="切换到逐个播放"]')`));
+    check('右下角有逐个播放入口且与上下按钮同形', await evalJs(`(() => {
+      const target = document.querySelector('button[aria-label="切换到逐个播放"]');
+      const buttons = [...document.querySelectorAll('[data-focus-buttons] button')];
+      if (!target || buttons.length < 3) return false;
+      return buttons.every((b) => {
+        const r = b.getBoundingClientRect();
+        return Math.abs(r.width - 44) < 1 && Math.abs(r.height - 44) < 1;
+      });
+    })()`));
     await evalJs(`document.querySelector('button[aria-label="从头循环播放"]')?.click()`);
     check(
       '矩阵模式四路视频可同步播放',
@@ -421,18 +429,78 @@ async function main() {
     })()`);
     await evalJs(`document.querySelector('button[aria-label="切换到逐个播放"]')?.click()`);
     await sleep(700);
-    check('逐个模式只挂载一个视频', (await evalJs(`document.querySelectorAll('[data-focus-single] video').length`)) === 1);
+    check('逐个模式预载窗口最多三个视频，仅一个当前视频', (await evalJs(`(() => {
+      const all = [...document.querySelectorAll('[data-focus-single-video]')];
+      return all.length <= 3
+        && all.filter((v) => v.dataset.active === 'true').length === 1
+        && all.every((v) => v.getAttribute('preload') === 'auto');
+    })()`)));
     check('逐个模式序号为 1 / 4', (await evalJs(`document.querySelector('[data-single-counter]')?.textContent.trim()`)) === '1 / 4');
     check('首个视频遵循矩阵顺序（模型 D）', (await evalJs(`document.querySelector('[data-single-title]')?.textContent.trim()`)) === '模型 D');
+    check(
+      '顶部模型行保留名称',
+      await evalJs(`!!document.querySelector('[data-single-header] [data-single-title]')`),
+    );
+    check(
+      '逐个视频按原始比例显示，不裁切也不拉伸',
+      await evalJs(`(() => {
+        const v = document.querySelector('[data-focus-single-video][data-active="true"]');
+        const r = v?.getBoundingClientRect();
+        return document.querySelector('[data-single-fit]')?.dataset.singleFit === 'fit'
+          && !!v && v.className.includes('object-contain')
+          && !v.className.includes('transition-opacity')
+          && !!r && r.width > 0 && r.height > 0
+          && Math.abs(r.width / r.height - v.videoWidth / v.videoHeight) < 0.03;
+      })()`),
+    );
+    const layoutGeometry = await evalJs(`(() => {
+      const rect = (el) => {
+        const r = el?.getBoundingClientRect();
+        return r ? { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom } : null;
+      };
+      return {
+        video: rect(document.querySelector('[data-focus-single-video][data-active="true"]')),
+        stage: rect(document.querySelector('[data-single-stage]')),
+        controls: rect(document.querySelector('[data-single-controls]')),
+        header: rect(document.querySelector('[data-single-header]')),
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+      };
+    })()`);
+    check(
+      '逐个视频缩小，不再铺满整个视口',
+      !!layoutGeometry.video
+        && layoutGeometry.video.width <= layoutGeometry.innerWidth * 0.8
+        && layoutGeometry.video.height <= layoutGeometry.innerHeight * 0.8
+        && layoutGeometry.video.width < layoutGeometry.innerWidth - 100,
+      JSON.stringify(layoutGeometry),
+    );
+    check(
+      '控制条在视频下方，顶部模型行在视频上方',
+      !!layoutGeometry.video
+        && !!layoutGeometry.controls
+        && layoutGeometry.controls.y >= layoutGeometry.video.bottom - 1
+        && layoutGeometry.controls.bottom <= layoutGeometry.innerHeight + 1
+        && (!layoutGeometry.header || layoutGeometry.header.bottom <= layoutGeometry.video.y + 1),
+      JSON.stringify(layoutGeometry),
+    );
+    check(
+      '视频与舞台同尺寸，舞台内没有内建黑边',
+      !!layoutGeometry.video
+        && !!layoutGeometry.stage
+        && Math.abs(layoutGeometry.video.width - layoutGeometry.stage.width) < 1
+        && Math.abs(layoutGeometry.video.height - layoutGeometry.stage.height) < 1,
+      JSON.stringify(layoutGeometry),
+    );
     check('自动播放被拦截时显示点击提示', await evalJs(`document.body.innerText.includes('浏览器已阻止自动播放')`));
     await evalJs(`HTMLMediaElement.prototype.play = window.__ocOrigPlay; delete window.__ocOrigPlay; true`);
     await evalJs(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '点击播放')?.click()`);
     check(
       '点击后视频恢复播放',
-      await waitFor(`(() => { const v = document.querySelector('[data-focus-single] video'); return !!v && !v.paused; })()`),
+      await waitFor(`(() => { const v = document.querySelector('[data-focus-single-video][data-active="true"]'); return !!v && !v.paused; })()`),
     );
     const srcInfo = await evalJs(`(() => {
-      const v = document.querySelector('[data-focus-single] video');
+      const v = document.querySelector('[data-focus-single-video][data-active="true"]');
       return v ? { src: v.currentSrc, width: v.videoWidth, height: v.videoHeight } : null;
     })()`);
     check(
@@ -441,18 +509,20 @@ async function main() {
       JSON.stringify(srcInfo),
     );
 
-    await evalJs(`(() => { const v = document.querySelector('[data-focus-single] video'); v.currentTime = Math.max(0, v.duration - 0.06); void v.play(); return true; })()`);
+    await evalJs(`(() => { const v = document.querySelector('[data-focus-single-video][data-active="true"]'); v.currentTime = Math.max(0, v.duration - 0.06); void v.play(); return true; })()`);
     check(
       '播放结束后自动切到第二个',
       await waitFor(`document.querySelector('[data-single-counter]')?.textContent.trim().startsWith('2 / 4')`),
     );
     check('自动切换后标题同步（模型 C）', (await evalJs(`document.querySelector('[data-single-title]')?.textContent.trim()`)) === '模型 C');
+    check('自动切换后没有转圈加载', await evalJs(`!document.querySelector('[data-focus-single] .animate-spin')`));
 
     await evalJs(`document.querySelector('button[aria-label="下一个视频"]')?.click()`);
     check(
       '手动下一个切到 3 / 4',
       await waitFor(`document.querySelector('[data-single-counter]')?.textContent.trim().startsWith('3 / 4')`),
     );
+    check('手动切换后没有转圈加载', await evalJs(`!document.querySelector('[data-focus-single] .animate-spin')`));
     await evalJs(`document.querySelector('button[aria-label="自动播放已开启，点击关闭"]')?.click()`);
     await sleep(250);
     check('自动播放可关闭', await evalJs(`!!document.querySelector('button[aria-label="自动播放已关闭，点击开启"]')`));
@@ -461,17 +531,17 @@ async function main() {
       await waitFor(`!!document.querySelector('button[aria-label="暂停"]')`),
     );
     await evalJs(`document.querySelector('button[aria-label="暂停"]')?.click()`);
-    check('暂停按钮生效', await waitFor(`document.querySelector('[data-focus-single] video')?.paused === true`));
+    check('暂停按钮生效', await waitFor(`document.querySelector('[data-focus-single-video][data-active="true"]')?.paused === true`));
     await evalJs(`document.querySelector('button[aria-label="播放"]')?.click()`);
     check(
       '继续播放生效',
-      await waitFor(`document.querySelector('[data-focus-single] video')?.paused === false`),
+      await waitFor(`document.querySelector('[data-focus-single-video][data-active="true"]')?.paused === false`),
     );
 
-    await evalJs(`(() => { const v = document.querySelector('[data-focus-single] video'); v.currentTime = Math.max(0, v.duration - 0.06); void v.play(); return true; })()`);
+    await evalJs(`(() => { const v = document.querySelector('[data-focus-single-video][data-active="true"]'); v.currentTime = Math.max(0, v.duration - 0.06); void v.play(); return true; })()`);
     await sleep(1200);
     check('关闭自动播放后停在当前视频', (await evalJs(`document.querySelector('[data-single-counter]')?.textContent.trim()`)) === '3 / 4');
-    check('关闭自动播放后最后一帧暂停', await evalJs(`document.querySelector('[data-focus-single] video')?.paused === true`));
+    check('关闭自动播放后最后一帧暂停', await evalJs(`document.querySelector('[data-focus-single-video][data-active="true"]')?.paused === true`));
 
     await evalJs(`document.querySelector('button[aria-label="上一个视频"]')?.click()`);
     check(
@@ -492,10 +562,10 @@ async function main() {
       '手动切到最后一个 4 / 4',
       await waitFor(`document.querySelector('[data-single-counter]')?.textContent.trim().startsWith('4 / 4')`),
     );
-    await evalJs(`(() => { const v = document.querySelector('[data-focus-single] video'); v.currentTime = Math.max(0, v.duration - 0.06); void v.play(); return true; })()`);
+    await evalJs(`(() => { const v = document.querySelector('[data-focus-single-video][data-active="true"]'); v.currentTime = Math.max(0, v.duration - 0.06); void v.play(); return true; })()`);
     await sleep(1200);
     check('最后一个播完不循环回第一个', (await evalJs(`document.querySelector('[data-single-counter]')?.textContent.trim()`)) === '4 / 4');
-    check('最后一个播完停留在结束帧', await evalJs(`document.querySelector('[data-focus-single] video')?.ended === true`));
+    check('最后一个播完停留在结束帧', await evalJs(`document.querySelector('[data-focus-single-video][data-active="true"]')?.ended === true`));
     check('最后一个结束提示正确', await evalJs(`document.body.innerText.includes('停留在最后一个视频')`));
 
     await evalJs(`document.querySelector('button[aria-label="返回矩阵模式"]')?.click()`);
@@ -519,7 +589,7 @@ async function main() {
     await evalJs(`document.querySelector('button[aria-label="切换到逐个播放"]')?.click()`);
     check(
       '移动端逐个模式可用',
-      await waitFor(`!!document.querySelector('[data-focus-single]') && document.querySelectorAll('[data-focus-single] video').length === 1`),
+      await waitFor(`!!document.querySelector('[data-focus-single]') && document.querySelectorAll('[data-focus-single-video][data-active="true"]').length === 1`),
     );
     check(
       '移动端逐个模式无横向溢出',

@@ -90,7 +90,7 @@ src/
 │   │   └── wall/                 # 从主组件拆出的 UI 与域 hooks
 │   │       ├── top-bar.tsx       # 顶栏（品牌行 + 功能行 + 登录状态徽标）
 │   │       ├── settings-popover.tsx # 顶栏统一持久设置面板（单面板互斥、视口内滚动）
-│   │       ├── focus-single-player.tsx # 专注模式逐个视频播放器（队列派生、自动连播、原始文件直连）
+│   │       ├── focus-single-player.tsx # 专注模式逐个视频播放器（按源比例适配、自动连播、原始文件直连）
 │   │       ├── sidebar.tsx       # 侧栏（项目卡/管理/导出/视图导航/评测汇总入口）
 │   │       ├── project-library.tsx # 库视图（项目网格 + 实例备份/导入）
 │   │       ├── eval-dialog.tsx   # 人工评测编辑弹窗
@@ -120,7 +120,7 @@ scripts/
 ├── api-regression-test.mjs       # 现行主回归套件（67 项，零依赖 node 直跑）
 ├── api-backup-test.mjs           # 备份/恢复/数据一致性（41 项，零依赖）
 ├── api-auth-test.mjs             # 访问控制与内容令牌对抗（40 项，零依赖）
-├── ui-smoke-test.mjs             # 本地/CI UI 冒烟（CDP 驱动 Edge/Chrome，54 项，不依赖 Playwright）
+├── ui-smoke-test.mjs             # 本地/CI UI 冒烟（CDP 驱动 Edge/Chrome，61 项，不依赖 Playwright）
 ├── api-adversarial-test.sh       # v1 API 对抗测试（需 curl + jq + python3）
 ├── api-v2-smoke-test.sh          # v2 API 冒烟 + 对抗测试（需 curl + jq + python3）
 ├── backup-data.sh                # 数据备份（仅需 bash + tar + coreutils）
@@ -199,7 +199,7 @@ data/                             # 运行时数据（gitignore，不入库）
 
 ### 4.3 播放与同步
 
-- 卡片使用 `object-contain`，任何分辨率的视频都**完整显示不裁切**
+- 卡片使用 `object-contain`，任何分辨率的视频都**完整显示不裁切**；逐个专注播放器同样 `object-contain`，按源比例生成舞台，最大 72vw / 1280px 且不超过源分辨率，标题在上、控制在下，不放大发糊。
 - 「同时播放」流程：全部暂停并 `currentTime = 0` → 80ms 后统一 `play()`，实现近似同步起播
 - 默认**静音**（`defaultSettings()`：`muted=true`、`loop=false`），以符合浏览器自动播放策略；`loop`/`muted` 直接写 DOM 属性（React 对这两个属性更新不可靠），设置值持久化到服务端 `Project.settings`
 - **纯 HTML 项目没有播放语义**：当前项目只有 HTML 页面时，「同时播放 / 暂停」按钮整组隐藏，主动作变为「刷新全部」（重载全部 iframe 回到初始状态），「显示」菜单中循环/静音/速度三项禁用并附提示（2026-08-29 用户确认「没有播放按钮这一说」；D11 顶栏随内容自动适配）
@@ -467,7 +467,7 @@ OMNI_DATA_DIR=/tmp/omni-test node scripts/api-backup-test.mjs http://127.0.0.1:3
 OMNI_ACCESS_PASSWORD=test-pass-12345 OMNI_DATA_DIR=/tmp/omni-auth PORT=3101 node .next/standalone/server.js
 node scripts/api-auth-test.mjs http://127.0.0.1:3101 test-pass-12345
 
-# 本地/CI UI 冒烟（54 项：设置面板 + 矩阵/逐个视频 + 移动端；CI 用 Chrome headless；第三个参数传密码可测鉴权实例）
+# 本地/CI UI 冒烟（61 项：设置面板 + 矩阵/逐个视频 + 移动端；CI 用 Chrome headless；第三个参数传密码可测鉴权实例）
 node scripts/ui-smoke-test.mjs http://127.0.0.1:3100
 ```
 
@@ -537,7 +537,7 @@ bash scripts/e2e-focus-fill.sh         # 专注模式全面适配 78 项
 - `.html` 与 `.svg` 的沙箱响应头**两条路由都要**（`files` 与 `bundles`），漏一条就是存储型 XSS
 - zip 解包保持流式 + 双重限额（声明值预检 + 实际累计），勿改回 `unzipSync`
 - toast 一律按通道带固定 `id`（layout/import/slot/clear/play），防止快速操作时叠加
-- 视频元素永远 `object-contain`，不要改成 cover（会裁切，违背项目初衷）
+- 视频元素永远 `object-contain`，不要改成 cover（会裁切，违背项目初衷）；逐个专注播放器按源比例生成舞台，并通过原始像素尺寸限制最大宽度，避免小视频放大发糊；控制条放在视频下方，不覆盖画面。
 - 样式：不要移除 `globals.css` 里 `html` 的滚动条常驻规则和导航栏定宽规则（防抖动）
 - 改完跑五件套：`bun run typecheck` + `bun run lint` + `bun run build` + `node scripts/api-regression-test.mjs <url>` + `node scripts/api-backup-test.mjs <url>`；动了鉴权再加 `node scripts/api-auth-test.mjs <url> <password>`
 

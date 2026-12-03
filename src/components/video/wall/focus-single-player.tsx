@@ -5,16 +5,19 @@
  *
  * 设计约束：
  * - 播放队列直接由 VideoWall 的 slots 顺序派生，只保留 video 条目；
- * - 始终只挂载一个 <video>，src 直接指向原始文件（/api/files/...），
- *   不经过 canvas、不重编码、不合成；切歌时旧元素卸载，避免多路解码；
+ * - 视频直连原始文件（/api/files/...），不经过 canvas、不重编码、不合成；
+ * - 同屏只保留当前、上一个、下一个三个 <video>，相邻视频提前预载；
+ *   非当前视频全部暂停，兼顾“切换不转圈”和“避免多路持续解码”；
+ * - 单视频按源比例生成舞台，最大 72vw / 1280px 且不超过源分辨率，
+ *   标题在上、控制在下，避免铺满整页和小视频放大发糊；
  * - 当前视频用稳定文件名追踪，排序/删除后按新队列安全回退；
  * - 自动播放被浏览器拦截时显示可点击的继续入口，不吞掉失败。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Loader2, Pause, Play, RotateCcw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { fileUrl } from '@/lib/content-url';
-import { Slot } from '@/lib/types';
+import { Slot, TITLE_COLOR_DEFAULT, TitleAlign } from '@/lib/types';
 
 type VideoSlot = Slot & { video: NonNullable<Slot['video']> };
 
@@ -58,12 +61,20 @@ export function FocusSinglePlayer({
   muted,
   playbackRate,
   showTitles,
+  titleAlign,
+  titleFontSize,
+  titleWeight,
+  titleColor,
   wallRef,
 }: {
   queue: Slot[];
   muted: boolean;
   playbackRate: number;
   showTitles: boolean;
+  titleAlign: TitleAlign;
+  titleFontSize: number;
+  titleWeight: number;
+  titleColor: string;
   wallRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const videos = useMemo(
@@ -91,12 +102,19 @@ export function FocusSinglePlayer({
   const activeIndexFound = effectiveKey ? videos.findIndex((s) => videoKeyOf(s) === effectiveKey) : -1;
   const activeIndex = activeIndexFound >= 0 ? activeIndexFound : Math.min(fallbackIndex, Math.max(0, videos.length - 1));
   const active = videos[activeIndex] ?? null;
-  const currentSrc = active ? fileUrl(active.video.filename) : undefined;
+  /** 原始像素尺寸：用于把视频限制在源分辨率以内，避免小视频被放大后发糊 */
+  const [naturalSizes, setNaturalSizes] = useState<Record<string, { width: number; height: number }>>({});
+  const activeNatural = effectiveKey ? naturalSizes[effectiveKey] : undefined;
+  const stageRatio = activeNatural ? activeNatural.width / activeNatural.height : 16 / 9;
+  /** 视频宽度同时受四件事约束：容器宽、72vw、1280px 上限、源视频原始宽度；
+      高度再受视口高度约束。这样既缩小画面，又不会把小视频放大到发糊。 */
+  const stageWidth = activeNatural
+    ? `min(100%, clamp(320px, 72vw, 1280px), ${activeNatural.width}px, calc((100dvh - 230px) * ${stageRatio}))`
+    : 'min(100%, clamp(320px, 72vw, 1280px))';
 
   const [playingKey, setPlayingKey] = useState<string | null>(null);
   const [endedKey, setEndedKey] = useState<string | null>(null);
   const [blockedKey, setBlockedKey] = useState<string | null>(null);
-  const [readyKey, setReadyKey] = useState<string | null>(null);
   const [errorState, setErrorState] = useState<{ key: string; message: string } | null>(null);
   const [autoPlay, setAutoPlay] = useState(true);
 
@@ -104,25 +122,35 @@ export function FocusSinglePlayer({
   const ended = effectiveKey !== null && endedKey === effectiveKey;
   const blocked = effectiveKey !== null && blockedKey === effectiveKey;
   const error = errorState && errorState.key === effectiveKey ? errorState.message : null;
-  const buffering = !!effectiveKey && readyKey !== effectiveKey && !blocked && !error;
 
-  /** 下一次挂载视频时是否自动播放：自动连播=true；自动播放关闭时手动切换=false */
+  /** 下一次切换是否自动播放：自动连播=true；自动播放关闭时手动切换=false */
   const playOnLoadRef = useRef(true);
   const autoPlayRef = useRef(true);
   useEffect(() => {
     autoPlayRef.current = autoPlay;
   }, [autoPlay]);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const rememberNaturalSize = useCallback((key: string, el: HTMLVideoElement) => {
+    if (!el.videoWidth || !el.videoHeight) return;
+    setNaturalSizes((prev) => {
+      const cur = prev[key];
+      if (cur?.width === el.videoWidth && cur?.height === el.videoHeight) return prev;
+      return { ...prev, [key]: { width: el.videoWidth, height: el.videoHeight } };
+    });
+  }, []);
+
+  /** 当前、上一个、下一个三个视频元素：相邻视频提前预载，切换时无需等待新元素加载。 */
+  const videoElsRef = useRef<Map<string, HTMLVideoElement>>(new Map());
 
   const attemptPlay = useCallback(async () => {
-    const video = videoRef.current;
     const key = activeKeyRef.current;
+    const video = key ? videoElsRef.current.get(key) : null;
     if (!video || !key) return;
     setBlockedKey(null);
     try {
       await video.play();
     } catch (err) {
-      if (video !== videoRef.current || key !== activeKeyRef.current) return;
+      if (key !== activeKeyRef.current) return;
       const name = err instanceof DOMException ? err.name : '';
       if (name === 'NotAllowedError') {
         setBlockedKey(key);
@@ -141,20 +169,38 @@ export function FocusSinglePlayer({
     activeKeyRef.current = key;
     setFallbackIndex(next);
     setSelectedKey(key);
+    setPlayingKey(null);
+    setEndedKey(null);
+    setBlockedKey(null);
+    setErrorState(null);
   }, []);
 
-  /* 新视频挂载：按 playOnLoad 决定是否自动起播；被浏览器拒绝时进入 blocked 提示 */
+  /* 切换当前视频：暂停其他所有视频；重置目标到开头；按 playOnLoad 起播。
+     play() 失败时由 blocked/error 分支给出可操作提示，不展示转圈加载。
+     起播放到 setTimeout 中，避免在 effect 内同步 setState。 */
   useEffect(() => {
     if (!effectiveKey) return;
-    const shouldPlay = playOnLoadRef.current;
-    playOnLoadRef.current = true;
-    if (!shouldPlay) return;
-    const timer = window.setTimeout(() => void attemptPlay(), 50);
+    for (const [key, el] of videoElsRef.current) {
+      if (key !== effectiveKey && !el.paused) el.pause();
+    }
+    const video = videoElsRef.current.get(effectiveKey);
+    if (!video) return;
+    try {
+      if (video.currentTime > 0.01) video.currentTime = 0;
+    } catch {
+      /* 元数据未就绪时个别浏览器会抛错，等 canplay 后仍可播放 */
+    }
+    if (!playOnLoadRef.current) return;
+    const timer = window.setTimeout(() => {
+      playOnLoadRef.current = false;
+      void attemptPlay();
+    }, 0);
     return () => window.clearTimeout(timer);
   }, [effectiveKey, attemptPlay]);
 
+  /* 倍速只改播放速率，不重置进度（否则切换倍速会把视频打回开头）。 */
   useEffect(() => {
-    const video = videoRef.current;
+    const video = effectiveKey ? videoElsRef.current.get(effectiveKey) : null;
     if (!video) return;
     try {
       video.playbackRate = playbackRate;
@@ -165,7 +211,8 @@ export function FocusSinglePlayer({
 
   useEffect(
     () => () => {
-      videoRef.current?.pause();
+      for (const el of videoElsRef.current.values()) el.pause();
+      videoElsRef.current.clear();
     },
     [],
   );
@@ -187,19 +234,19 @@ export function FocusSinglePlayer({
   }, [goToIndex]);
 
   const restart = useCallback(() => {
-    const video = videoRef.current;
     const key = activeKeyRef.current;
+    const video = key ? videoElsRef.current.get(key) : null;
     if (!video || !key) return;
     try {
       video.currentTime = 0;
     } catch {}
     setEndedKey(null);
-    setReadyKey(key);
     void attemptPlay();
   }, [attemptPlay]);
 
   const togglePlay = useCallback(() => {
-    const video = videoRef.current;
+    const key = activeKeyRef.current;
+    const video = key ? videoElsRef.current.get(key) : null;
     if (!video) return;
     if (video.ended) {
       restart();
@@ -223,10 +270,8 @@ export function FocusSinglePlayer({
     }
   }, [ended, goToIndex]);
 
-  const handleEnded = useCallback((e: React.SyntheticEvent<HTMLVideoElement>) => {
-    if (e.currentTarget !== videoRef.current) return;
-    const key = activeKeyRef.current;
-    if (!key) return;
+  const handleEnded = useCallback((key: string) => {
+    if (key !== activeKeyRef.current) return;
     setPlayingKey(null);
     setEndedKey(key);
     if (!autoPlayRef.current) return;
@@ -238,11 +283,10 @@ export function FocusSinglePlayer({
   const retry = useCallback(() => {
     const key = activeKeyRef.current;
     if (!key) return;
+    const video = videoElsRef.current.get(key);
     setErrorState(null);
     setBlockedKey(null);
-    setReadyKey(null);
     playOnLoadRef.current = true;
-    const video = videoRef.current;
     if (video) {
       try {
         video.load();
@@ -278,183 +322,261 @@ export function FocusSinglePlayer({
     return () => window.removeEventListener('keydown', onKey);
   }, [next, prev, restart, toggleAutoPlay, togglePlay]);
 
+  /** 预载窗口：当前 + 相邻各一个；最多三个元素，顺序切换无需新建视频节点。 */
+  const poolIndices = useMemo(() => {
+    if (videos.length === 0) return [];
+    const set = new Set<number>([activeIndex]);
+    if (activeIndex > 0) set.add(activeIndex - 1);
+    if (activeIndex < videos.length - 1) set.add(activeIndex + 1);
+    return [...set].sort((a, b) => a - b);
+  }, [activeIndex, videos.length]);
+
+  /** 逐个模式临时隐藏常驻滚动条与 scrollbar-gutter，退出时精确还原，
+      避免右侧 15px 滚动条槽在录制画面里留一条竖边。 */
+  useEffect(() => {
+    const html = document.documentElement;
+    const prevOverflowY = html.style.overflowY;
+    const prevGutter = html.style.scrollbarGutter;
+    html.style.overflowY = 'hidden';
+    html.style.scrollbarGutter = 'auto';
+    return () => {
+      html.style.overflowY = prevOverflowY;
+      html.style.scrollbarGutter = prevGutter;
+    };
+  }, []);
+
   const isFirst = activeIndex <= 0;
   const isLast = activeIndex >= videos.length - 1;
+  const titleText = active
+    ? (active.title.trim() || active.eval?.model?.trim() || active.video.originalName)
+    : '';
+  const titleColorCss = titleColor !== TITLE_COLOR_DEFAULT ? titleColor : '#ffffff';
 
   return (
     <div
       ref={wallRef}
       data-focus-single
-      className="relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden rounded-2xl bg-black"
+      data-single-fit="fit"
+      className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-background"
     >
-      <div className="absolute inset-0 flex items-center justify-center px-2 pb-32 pt-2 sm:px-4 sm:pb-32 sm:pt-4">
-        {active && currentSrc ? (
-          <video
-            key={effectiveKey ?? active.video.filename}
-            ref={videoRef}
-            src={currentSrc}
-            muted={muted}
-            playsInline
-            preload="auto"
-            controls={false}
-            onClick={togglePlay}
-            onPlay={(e) => {
-              if (e.currentTarget !== videoRef.current) return;
-              const key = activeKeyRef.current;
-              if (!key) return;
-              setPlayingKey(key);
-              setEndedKey(null);
-              setBlockedKey(null);
-            }}
-            onPause={(e) => {
-              if (e.currentTarget !== videoRef.current) return;
-              setPlayingKey(null);
-            }}
-            onWaiting={() => setReadyKey(null)}
-            onCanPlay={(e) => {
-              if (e.currentTarget === videoRef.current) setReadyKey(activeKeyRef.current);
-            }}
-            onPlaying={(e) => {
-              if (e.currentTarget === videoRef.current) setReadyKey(activeKeyRef.current);
-            }}
-            onLoadedData={(e) => {
-              if (e.currentTarget === videoRef.current) setReadyKey(activeKeyRef.current);
-            }}
-            onEnded={handleEnded}
-            onError={(e) => {
-              if (e.currentTarget !== videoRef.current) return;
-              const key = activeKeyRef.current;
-              if (!key) return;
-              setReadyKey(null);
-              setErrorState({ key, message: '视频加载失败，文件可能已损坏或格式不受支持' });
-            }}
-            aria-label={`逐个播放：${active.title || active.video.originalName}`}
-            className="h-full w-full cursor-pointer bg-black object-contain"
-          />
-        ) : (
-          <p className="text-sm text-white/60">当前项目没有可播放的视频</p>
-        )}
-      </div>
-
-      {showTitles && active?.title.trim() && (
+      {/* 视频区：标题在上、画面居中、控制条在下；不再让视频铺满整个网页 */}
+      <div className="flex min-h-0 flex-1 items-center justify-center px-4 py-5 sm:px-8 sm:py-6">
         <div
-          data-single-title
-          className="pointer-events-none absolute left-4 top-4 z-10 max-w-[70%] rounded-lg border border-white/10 bg-black/55 px-3 py-1.5 text-sm font-medium text-white shadow-lg backdrop-blur-sm"
+          className="flex max-h-full w-fit max-w-full flex-col items-stretch gap-3"
+          style={{ width: stageWidth }}
         >
-          {active.title}
-        </div>
-      )}
-
-      {/* 缓冲 */}
-      {buffering && !blocked && !error && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-          <Loader2 className="h-7 w-7 animate-spin text-white/70" aria-hidden />
-        </div>
-      )}
-
-      {/* 自动播放被浏览器拦截：必须给用户一个明确的点击入口 */}
-      {blocked && (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/60 px-6 text-center">
-          <p className="text-sm font-medium text-white/90">浏览器已阻止自动播放</p>
-          <p className="max-w-sm text-xs leading-relaxed text-white/55">
-            点击下方按钮继续播放当前视频；之后的自动连播会沿用这次授权。
-          </p>
-          <button
-            type="button"
-            onClick={() => void attemptPlay()}
-            className="inline-flex h-10 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-lg transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
-          >
-            <Play className="h-4 w-4 fill-current" aria-hidden />
-            点击播放
-          </button>
-        </div>
-      )}
-
-      {/* 加载/播放失败：可重试，也可继续下一个 */}
-      {error && (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/70 px-6 text-center">
-          <p className="text-sm font-medium text-rose-300">视频播放失败</p>
-          <p className="max-w-sm text-xs leading-relaxed text-white/55">{error}</p>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={retry}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-4 text-xs font-semibold text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+          {/* 顶部模型行：保留矩阵里的模型图标与名称，放在画面正上方 */}
+          {showTitles && active && titleText && (
+            <div
+              data-single-header
+              className={cn(
+                'flex w-full',
+                titleAlign === 'center'
+                  ? 'justify-center'
+                  : titleAlign === 'right'
+                    ? 'justify-end'
+                    : 'justify-start',
+              )}
             >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden />
-              重试
-            </button>
-            {!isLast && (
-              <button
-                type="button"
-                onClick={next}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-4 text-xs font-semibold text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
-              >
-                下一个
-                <ChevronRight className="h-3.5 w-3.5" aria-hidden />
-              </button>
+              <div className="flex max-w-full items-center gap-2 rounded-full border border-white/10 bg-black/60 px-3 py-1.5 shadow-lg backdrop-blur-md">
+                {active.icon && (
+                  <img
+                    key={active.icon.filename}
+                    src={fileUrl(active.icon.filename)}
+                    alt=""
+                    className="h-8 w-auto max-w-[100px] shrink-0 object-contain drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)]"
+                    onLoad={(e) => {
+                      e.currentTarget.style.display = '';
+                    }}
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                  />
+                )}
+                <span
+                  data-single-title
+                  style={{
+                    fontSize: `${Math.min(48, Math.max(16, titleFontSize))}px`,
+                    fontWeight: titleWeight,
+                    color: titleColorCss,
+                    textShadow: '0 1px 4px rgba(0,0,0,0.7)',
+                  }}
+                  className="min-w-0 truncate leading-tight"
+                >
+                  {titleText}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* 舞台按当前视频原始比例定尺寸；只在源分辨率以内显示，避免放大发糊。 */}
+          <div
+            data-single-stage
+            className="relative w-full overflow-hidden bg-black"
+            style={{ aspectRatio: stageRatio }}
+          >
+            {active ? (
+              poolIndices.map((index) => {
+                const item = videos[index];
+                const key = videoKeyOf(item);
+                const isActive = key === effectiveKey;
+                return (
+                  <video
+                    key={key}
+                    data-focus-single-video
+                    data-active={isActive ? 'true' : 'false'}
+                    ref={(el) => {
+                      if (el) videoElsRef.current.set(key, el);
+                      else videoElsRef.current.delete(key);
+                    }}
+                    src={fileUrl(item.video.filename)}
+                    muted={isActive ? muted : true}
+                    playsInline
+                    preload="auto"
+                    controls={false}
+                    tabIndex={isActive ? 0 : -1}
+                    aria-hidden={!isActive}
+                    aria-label={`逐个播放：${item.title || item.video.originalName}`}
+                    onClick={isActive ? togglePlay : undefined}
+                    onLoadedMetadata={(e) => rememberNaturalSize(key, e.currentTarget)}
+                    onPlay={(e) => {
+                      if (key !== activeKeyRef.current) {
+                        e.currentTarget.pause();
+                        return;
+                      }
+                      setPlayingKey(key);
+                      setEndedKey(null);
+                      setBlockedKey(null);
+                    }}
+                    onPause={() => {
+                      if (key === activeKeyRef.current) setPlayingKey(null);
+                    }}
+                    onEnded={() => handleEnded(key)}
+                    onError={() => {
+                      setErrorState({ key, message: '视频加载失败，文件可能已损坏或格式不受支持' });
+                    }}
+                    className={cn(
+                      'absolute inset-0 h-full w-full object-contain',
+                      isActive ? 'z-10 cursor-pointer opacity-100' : 'pointer-events-none z-0 opacity-0',
+                    )}
+                  />
+                );
+              })
+            ) : (
+              <p className="absolute inset-0 flex items-center justify-center text-sm text-white/60">
+                当前项目没有可播放的视频
+              </p>
+            )}
+
+            {/* 自动播放被浏览器拦截：必须给用户一个明确的点击入口 */}
+            {blocked && (
+              <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-black/60 px-6 py-4 text-center">
+                <p className="text-sm font-medium text-white/90">浏览器已阻止自动播放</p>
+                <p className="max-w-sm text-xs leading-relaxed text-white/55">
+                  点击下方按钮继续播放当前视频；之后的自动连播会沿用这次授权。
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void attemptPlay()}
+                  className="inline-flex h-10 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-lg transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                >
+                  <Play className="h-4 w-4 fill-current" aria-hidden />
+                  点击播放
+                </button>
+              </div>
+            )}
+
+            {/* 加载/播放失败：可重试，也可继续下一个 */}
+            {error && (
+              <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-black/70 px-6 py-4 text-center">
+                <p className="text-sm font-medium text-rose-300">视频播放失败</p>
+                <p className="max-w-sm text-xs leading-relaxed text-white/55">{error}</p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={retry}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-4 text-xs font-semibold text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+                    重试
+                  </button>
+                  {!isLast && (
+                    <button
+                      type="button"
+                      onClick={next}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-4 text-xs font-semibold text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+                    >
+                      下一个
+                      <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+                    </button>
+                  )}
+                </div>
+              </div>
             )}
           </div>
+          {/* 播放控制：紧贴视频下方，不再压住画面 */}
+          {active && (
+            <div className="flex w-full justify-center">
+              <div className="flex max-w-full flex-col items-center gap-2">
+                {ended && (
+                  <span className="pointer-events-none rounded-full border border-white/15 bg-card/85 px-3 py-1.5 text-[11px] text-muted-foreground shadow backdrop-blur">
+                    {autoPlay && isLast ? '已结束 · 停留在最后一个视频' : '已结束 · 自动播放已关闭'}
+                  </span>
+                )}
+                <div
+                  data-single-controls
+                  className="pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full border border-white/15 bg-black/70 p-1.5 text-white shadow-xl backdrop-blur-md no-scrollbar"
+                >
+                  <ControlButton label="上一个视频" onClick={prev} disabled={isFirst}>
+                    <ChevronLeft className="h-4 w-4" aria-hidden />
+                  </ControlButton>
+                  <ControlButton
+                    label={ended ? '重新播放当前视频' : playing ? '暂停' : '播放'}
+                    onClick={togglePlay}
+                    active={playing}
+                  >
+                    {ended ? (
+                      <RotateCcw className="h-4 w-4" aria-hidden />
+                    ) : playing ? (
+                      <Pause className="h-4 w-4" aria-hidden />
+                    ) : (
+                      <Play className="h-4 w-4 fill-current" aria-hidden />
+                    )}
+                  </ControlButton>
+                  <ControlButton label="下一个视频" onClick={next} disabled={isLast}>
+                    <ChevronRight className="h-4 w-4" aria-hidden />
+                  </ControlButton>
+                  <span className="mx-1 h-5 w-px shrink-0 bg-white/15" aria-hidden />
+                  <span
+                    data-single-counter
+                    className="shrink-0 px-1.5 text-[12px] font-semibold tabular-nums text-white/85"
+                    aria-label={`当前第 ${activeIndex + 1} 个，共 ${videos.length} 个视频`}
+                  >
+                    {activeIndex + 1} / {videos.length}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={toggleAutoPlay}
+                    aria-pressed={autoPlay}
+                    aria-label={autoPlay ? '自动播放已开启，点击关闭' : '自动播放已关闭，点击开启'}
+                    title={autoPlay ? '自动播放已开启' : '自动播放已关闭'}
+                    className={cn(
+                      'flex h-9 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50',
+                      autoPlay ? 'bg-primary/25 text-primary' : 'text-white/55 hover:bg-white/10 hover:text-white/80',
+                    )}
+                  >
+                    <span
+                      aria-hidden
+                      className={cn('h-1.5 w-1.5 rounded-full', autoPlay ? 'bg-primary' : 'bg-white/35')}
+                    />
+                    自动
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
-      )}
-
-      {/* 底部播放控制：移动端右侧为悬浮按钮留出空间 */}
-      {active && (
-        <div className="pointer-events-none absolute bottom-4 left-3 right-20 z-30 flex justify-center sm:left-1/2 sm:right-auto sm:-translate-x-1/2">
-          <div className="pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full border border-white/15 bg-black/70 p-1.5 text-white shadow-xl backdrop-blur-md no-scrollbar">
-            <ControlButton label="上一个视频" onClick={prev} disabled={isFirst}>
-              <ChevronLeft className="h-4 w-4" aria-hidden />
-            </ControlButton>
-            <ControlButton
-              label={ended ? '重新播放当前视频' : playing ? '暂停' : '播放'}
-              onClick={togglePlay}
-              active={playing}
-            >
-              {ended ? (
-                <RotateCcw className="h-4 w-4" aria-hidden />
-              ) : playing ? (
-                <Pause className="h-4 w-4" aria-hidden />
-              ) : (
-                <Play className="h-4 w-4 fill-current" aria-hidden />
-              )}
-            </ControlButton>
-            <ControlButton label="下一个视频" onClick={next} disabled={isLast}>
-              <ChevronRight className="h-4 w-4" aria-hidden />
-            </ControlButton>
-            <span className="mx-1 h-5 w-px shrink-0 bg-white/15" aria-hidden />
-            <span
-              data-single-counter
-              className="shrink-0 px-1.5 text-[12px] font-semibold tabular-nums text-white/85"
-              aria-label={`当前第 ${activeIndex + 1} 个，共 ${videos.length} 个视频`}
-            >
-              {activeIndex + 1} / {videos.length}
-            </span>
-            <button
-              type="button"
-              onClick={toggleAutoPlay}
-              aria-pressed={autoPlay}
-              aria-label={autoPlay ? '自动播放已开启，点击关闭' : '自动播放已关闭，点击开启'}
-              title={autoPlay ? '自动播放已开启' : '自动播放已关闭'}
-              className={cn(
-                'flex h-9 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50',
-                autoPlay ? 'bg-primary/25 text-primary' : 'text-white/55 hover:bg-white/10 hover:text-white/80',
-              )}
-            >
-              <span
-                aria-hidden
-                className={cn('h-1.5 w-1.5 rounded-full', autoPlay ? 'bg-primary' : 'bg-white/35')}
-              />
-              自动
-            </button>
-          </div>
-        </div>
-      )}
-
-      {ended && (
-        <div className="pointer-events-none absolute bottom-20 left-1/2 z-20 -translate-x-1/2 rounded-full border border-white/15 bg-black/65 px-3 py-1.5 text-[11px] text-white/70 backdrop-blur">
-          {autoPlay && isLast ? '已结束 · 停留在最后一个视频' : '已结束 · 自动播放已关闭'}
-        </div>
-      )}
+      </div>
     </div>
   );
 }
