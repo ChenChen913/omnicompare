@@ -85,7 +85,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       OMNI_ACCESS_PASSWORD: ci-test-password-9f3a
-      OMNI_DATA_DIR: ${{ runner.temp }}/omni-auth-data
     steps:
       - uses: actions/checkout@v4
 
@@ -102,6 +101,8 @@ jobs:
       # 鉴权只在启用密码的实例上生效：这里跑生产产物，验证未登录拦截、
       # Cookie 属性、CSRF、限流，以及未授权上传不会先解析 multipart。
       - name: 启动受保护实例
+        env:
+          OMNI_DATA_DIR: ${{ runner.temp }}/omni-auth-data
         run: |
           nohup env PORT=3101 HOSTNAME=127.0.0.1 node .next/standalone/server.js > auth-server.log 2>&1 &
           for i in $(seq 1 60); do
