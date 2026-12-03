@@ -265,7 +265,7 @@ OMNI_DATA_DIR=/tmp/omni-test node scripts/api-backup-test.mjs http://localhost:3
 OMNI_ACCESS_PASSWORD=test-pass-12345 OMNI_DATA_DIR=/tmp/omni-auth PORT=3101 node .next/standalone/server.js
 node scripts/api-auth-test.mjs http://127.0.0.1:3101 test-pass-12345
 
-# UI 冒烟（53 项）：设置面板持续打开/互斥、矩阵与逐个视频、移动端；需要 Edge/Chrome
+# UI 冒烟（54 项）：设置面板持续打开/互斥、矩阵与逐个视频、移动端；需要 Edge/Chrome
 node scripts/ui-smoke-test.mjs http://127.0.0.1:3101 test-pass-12345
 
 # 死代码体检：按 import 图列出不可达模块
