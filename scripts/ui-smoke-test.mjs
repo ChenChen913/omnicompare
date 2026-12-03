@@ -9,8 +9,8 @@
  * 覆盖：
  * - 首页真实渲染（React 无运行时异常）
  * - 评测入口可见、点击后弹窗标题正确
- * - 顶部设置面板持续打开、单面板互斥、点击外部关闭、移动端不越界
- * - 专注模式矩阵 → 逐个视频（四视频顺序、自动连播、手动切换、暂停、自动播放开关）
+ * - 顶部设置弹窗居中、右上角关闭、点击遮罩关闭、移动端不越界
+ * - 专注模式矩阵 → 逐个视频（四视频顺序、自动连播、手动切换、暂停、自动播放开关、动效下拉菜单）
  * - 逐个模式直连原始视频文件（非 blob / 非 canvas 合成）
  * - 1440px 桌面与 390px 移动视口均无横向溢出
  * - 截图落盘 scripts/shots/ui-*.png（gitignore 已排除）
@@ -236,6 +236,32 @@ async function main() {
       return r.result.value;
     };
 
+    /** 真实鼠标点击：Radix 下拉菜单在 pointerdown 打开，仅 dispatch click 不够 */
+    async function clickElement(selector) {
+      const point = await evalJs(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })()`);
+      if (!point) return false;
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        x: point.x,
+        y: point.y,
+        button: 'left',
+        clickCount: 1,
+      });
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x: point.x,
+        y: point.y,
+        button: 'left',
+        clickCount: 1,
+      });
+      return true;
+    }
+
     /** 轮询一个返回布尔值的表达式，用于播放/切换等异步状态 */
     async function waitFor(expression, timeout = 8000) {
       const deadline = Date.now() + timeout;
@@ -286,15 +312,31 @@ async function main() {
     );
     check('排序后无接口错误提示', !(await evalJs('document.body.innerText.includes("排序数组")')));
 
-    console.log('\n=== 顶部设置面板（持续打开 / 单面板互斥） ===');
+    console.log('\n=== 顶部设置弹窗（居中 / 关闭按钮 / 遮罩关闭） ===');
     await evalJs(`document.querySelector('button[aria-label="标题设置"]')?.click()`);
     await sleep(350);
-    check('标题设置面板打开', await evalJs(`!!document.querySelector('[data-settings-panel="title"]')`));
+    check('标题设置弹窗打开', await evalJs(`!!document.querySelector('[data-settings-panel="title"]')`));
+    check('设置弹窗带右上角关闭按钮', await evalJs(`!!document.querySelector('[data-settings-close]')`));
+    const modalRect = await evalJs(`(() => {
+      const el = document.querySelector('[data-settings-panel="title"]');
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, width: r.width, height: r.height, vw: document.documentElement.clientWidth, vh: window.innerHeight };
+    })()`);
+    check(
+      '设置弹窗居中显示',
+      !!modalRect
+        && Math.abs(modalRect.left + modalRect.width / 2 - modalRect.vw / 2) <= 12
+        && Math.abs(modalRect.top + modalRect.height / 2 - modalRect.vh / 2) <= 2,
+      JSON.stringify(modalRect),
+    );
+    const modalShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    await fsp.writeFile(path.join(OUT_DIR, 'ui-settings-modal.png'), Buffer.from(modalShot.data, 'base64'));
 
     await evalJs(`[...document.querySelectorAll('[data-settings-panel="title"] button')].find((b) => b.textContent.trim() === '显示属性信息')?.click()`);
     await sleep(350);
     check(
-      '修改开关后标题面板保持打开',
+      '修改开关后标题弹窗保持打开',
       await evalJs(`!!document.querySelector('[data-settings-panel="title"]')`),
     );
     check(
@@ -305,7 +347,7 @@ async function main() {
     await evalJs(`[...document.querySelectorAll('[data-settings-panel="title"] button')].find((b) => b.textContent.trim() === '32')?.click()`);
     await sleep(350);
     check(
-      '连续修改字号后面板仍保持打开',
+      '连续修改字号后弹窗仍保持打开',
       await evalJs(`!!document.querySelector('[data-settings-panel="title"]')`),
     );
     check(
@@ -313,15 +355,28 @@ async function main() {
       (await evalJs(`[...document.querySelectorAll('[data-settings-panel="title"] button')].find((b) => b.textContent.trim() === '32')?.getAttribute('aria-pressed')`)) === 'true',
     );
 
+    await evalJs(`document.querySelector('[data-settings-close]')?.click()`);
+    await sleep(350);
+    check('右上角关闭按钮可关闭弹窗', !(await evalJs(`!!document.querySelector('[data-settings-panel]')`)));
+
+    await evalJs(`document.querySelector('button[aria-label="设置内容位数量与排列矩阵"]')?.click()`);
+    await sleep(350);
+    const layoutModal = await evalJs(`(() => {
+      const el = document.querySelector('[data-settings-panel="layout"]');
+      return el ? { width: el.getBoundingClientRect().width, title: document.body.innerText.includes('布局设置') } : null;
+    })()`);
+    check('布局设置也使用同一弹窗外壳', !!layoutModal && layoutModal.width >= 480 && layoutModal.title, JSON.stringify(layoutModal));
+    await evalJs(`document.querySelector('[data-settings-close]')?.click()`);
+    await sleep(300);
+
     await evalJs(`document.querySelector('button[aria-label="黑边填充设置"]')?.click()`);
     await sleep(350);
-    const panelSwap = await evalJs(`({ title: !!document.querySelector('[data-settings-panel="title"]'), fill: !!document.querySelector('[data-settings-panel="fill"]') })`);
-    check('打开另一个设置面板时旧面板自动关闭', panelSwap.title === false && panelSwap.fill === true, JSON.stringify(panelSwap));
+    check('填充设置弹窗打开', await evalJs(`!!document.querySelector('[data-settings-panel="fill"]')`));
 
     await evalJs(`[...document.querySelectorAll('[data-settings-panel="fill"] button')].find((b) => b.textContent.includes('模糊填充'))?.click()`);
     await sleep(300);
     check(
-      '修改填充方式后填充面板保持打开',
+      '修改填充方式后填充弹窗保持打开',
       await evalJs(`!!document.querySelector('[data-settings-panel="fill"]')`),
     );
     check(
@@ -332,9 +387,9 @@ async function main() {
     await evalJs(`[...document.querySelectorAll('[data-settings-panel="fill"] button')].find((b) => b.textContent.includes('留黑边'))?.click()`);
     await sleep(250);
 
-    await evalJs(`document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }))`);
+    await evalJs(`document.querySelector('[data-slot="dialog-overlay"]')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }))`);
     await sleep(350);
-    check('点击面板外部关闭面板', !(await evalJs(`!!document.querySelector('[data-settings-panel]')`)));
+    check('点击弹窗四周遮罩空白处可关闭', !(await evalJs(`!!document.querySelector('[data-settings-panel]')`)));
 
     // 恢复默认，避免影响后续截图与移动端检查
     await evalJs(`document.querySelector('button[aria-label="标题设置"]')?.click()`);
@@ -342,7 +397,7 @@ async function main() {
     await evalJs(`[...document.querySelectorAll('[data-settings-panel="title"] button')].find((b) => b.textContent.trim() === '显示属性信息')?.click()`);
     await evalJs(`[...document.querySelectorAll('[data-settings-panel="title"] button')].find((b) => b.textContent.trim() === '16')?.click()`);
     await sleep(300);
-    await evalJs(`document.querySelector('button[aria-label="标题设置"]')?.click()`);
+    await evalJs(`document.querySelector('[data-settings-close]')?.click()`);
     await sleep(250);
 
     await evalJs(`document.querySelector('button[aria-label="查看使用须知"]')?.click()`);
@@ -385,11 +440,13 @@ async function main() {
       return { left: r.left, right: r.right, width: r.width, vw: window.innerWidth, vh: window.innerHeight, height: r.height };
     })()`);
     check(
-      '移动端设置面板完整落在视口内',
+      '移动端设置弹窗完整落在视口内',
       !!mobilePanel && mobilePanel.left >= -0.5 && mobilePanel.right <= mobilePanel.vw + 0.5 && mobilePanel.width <= mobilePanel.vw && mobilePanel.height <= mobilePanel.vh,
       JSON.stringify(mobilePanel),
     );
-    await evalJs(`document.querySelector('button[aria-label="标题设置"]')?.click()`);
+    const mobileModalShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    await fsp.writeFile(path.join(OUT_DIR, 'ui-settings-modal-mobile.png'), Buffer.from(mobileModalShot.data, 'base64'));
+    await evalJs(`document.querySelector('[data-settings-close]')?.click()`);
     await sleep(250);
     const overflow = await evalJs('document.documentElement.scrollWidth - window.innerWidth');
     check('无横向溢出', overflow <= 1, `scrollWidth 超出 ${overflow}px`);
@@ -536,16 +593,33 @@ async function main() {
         && layoutGeometry.video.y >= layoutGeometry.stage.y - 1,
       JSON.stringify(layoutGeometry),
     );
-    check('切换动效默认开启为滑动', (await evalJs(`document.querySelector('[data-single-stage]')?.dataset.singleMotion`)) === 'slide');
-    await evalJs(`document.querySelector('[data-single-motion-toggle]')?.click()`);
-    await sleep(80);
-    check('切换动效可切到淡入', (await evalJs(`document.querySelector('[data-single-stage]')?.dataset.singleMotion`)) === 'fade');
-    await evalJs(`document.querySelector('[data-single-motion-toggle]')?.click()`);
-    await sleep(80);
+    const openMotionMenu = async () => {
+      await clickElement('[data-single-motion-toggle]');
+      await sleep(220);
+    };
+    const chooseMotion = async (value) => {
+      await clickElement(`[data-single-motion-option="${value}"]`);
+      await sleep(320);
+    };
+    check('切换动效默认开启为横向滑入', (await evalJs(`document.querySelector('[data-single-stage]')?.dataset.singleMotion`)) === 'slide-x');
+    await openMotionMenu();
+    check(
+      '动效下拉菜单列出多种效果',
+      (await evalJs(`document.querySelectorAll('[data-single-motion-option]').length`)) >= 4,
+    );
+    const motionShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    await fsp.writeFile(path.join(OUT_DIR, 'ui-focus-motion-menu.png'), Buffer.from(motionShot.data, 'base64'));
+    await chooseMotion('slide-y');
+    check('切换动效可切到纵向滑入', (await evalJs(`document.querySelector('[data-single-stage]')?.dataset.singleMotion`)) === 'slide-y');
+    await openMotionMenu();
+    await chooseMotion('zoom');
+    check('切换动效可切到缩放', (await evalJs(`document.querySelector('[data-single-stage]')?.dataset.singleMotion`)) === 'zoom');
+    await openMotionMenu();
+    await chooseMotion('off');
     check('切换动效可关闭', (await evalJs(`document.querySelector('[data-single-stage]')?.dataset.singleMotion`)) === 'off');
-    await evalJs(`document.querySelector('[data-single-motion-toggle]')?.click()`);
-    await sleep(80);
-    check('切换动效可重新开启滑动', (await evalJs(`document.querySelector('[data-single-stage]')?.dataset.singleMotion`)) === 'slide');
+    await openMotionMenu();
+    await chooseMotion('slide-x');
+    check('切换动效可重新开启横向滑入', (await evalJs(`document.querySelector('[data-single-stage]')?.dataset.singleMotion`)) === 'slide-x');
     await evalJs(`document.querySelector('button[aria-label="播放"]')?.click()`);
     check(
       '手动点击播放可开始',

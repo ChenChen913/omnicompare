@@ -48,7 +48,6 @@ export function LayoutPopover(props: {
     <SettingsPopover
       id="layout"
       control={control}
-      contentClassName="w-80 p-4"
       trigger={
         <button
           type="button"

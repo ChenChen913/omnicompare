@@ -7,7 +7,7 @@
  * - FillMenu：黑边填充方式
  * - WatermarkMenu：防伪水印完整设置
  *
- * 这些入口都有多个子设置，统一使用 SettingsPopover（持续打开、单面板互斥），
+ * 这些入口都有多个子设置，统一使用 SettingsPopover（居中弹窗、单面板互斥、内部连续调参不关闭）。
  * 不再使用 DropdownMenu —— 菜单项的「选中即关闭」语义不适合连续调参。
  * 状态全部由 VideoWall / TopBar 持有经 props 传入（s = WallSettings 快照）。
  */
@@ -614,7 +614,6 @@ export function WatermarkMenu({
           {s.wmShow && <span className="h-1.5 w-1.5 rounded-full bg-violet-500 dark:bg-violet-400" aria-hidden />}
         </button>
       }
-      contentClassName="w-[21rem]"
     >
       <PanelSection title="水印" hint={s.wmShow ? '已启用' : '未启用'}>
         <div className="space-y-0.5">

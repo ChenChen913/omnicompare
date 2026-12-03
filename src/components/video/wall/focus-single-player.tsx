@@ -13,26 +13,59 @@
  * - 当前视频用稳定文件名追踪，排序/删除后按新队列安全回退；
  * - 自动播放被浏览器拦截时显示可点击的继续入口，不吞掉失败。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw, Sparkles } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Pause,
+  Play,
+  RotateCcw,
+  Sparkles,
+} from 'lucide-react';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { fileUrl } from '@/lib/content-url';
 import { AspectRatio, LetterboxFill, Slot, aspectCss } from '@/lib/types';
 
-type MotionMode = 'slide' | 'fade' | 'off';
+type MotionMode = 'slide-x' | 'slide-y' | 'zoom' | 'fade' | 'off';
+type MotionItem = { value: MotionMode; label: string; hint: string };
+
 const MOTION_STORAGE_KEY = 'omnicompare.focus.motion';
-const MOTION_LABEL: Record<MotionMode, string> = { slide: '滑动', fade: '淡入', off: '关闭' };
-const MOTION_ORDER: MotionMode[] = ['slide', 'fade', 'off'];
+const MOTION_ITEMS: MotionItem[] = [
+  { value: 'slide-x', label: '横向滑入', hint: '从右侧推入' },
+  { value: 'slide-y', label: '纵向滑入', hint: '从下方推入' },
+  { value: 'zoom', label: '缩放', hint: '由小放大' },
+  { value: 'fade', label: '淡入', hint: '柔和过渡' },
+  { value: 'off', label: '关闭动效', hint: '无过渡，立即切换' },
+];
+const MOTION_LABEL: Record<MotionMode, string> = {
+  'slide-x': '滑动',
+  'slide-y': '上滑',
+  zoom: '缩放',
+  fade: '淡入',
+  off: '关闭',
+};
 
 function savedMotion(): MotionMode {
-  if (typeof window === 'undefined') return 'slide';
+  if (typeof window === 'undefined') return 'slide-x';
   try {
     const raw = window.localStorage.getItem(MOTION_STORAGE_KEY);
-    if (raw === 'slide' || raw === 'fade' || raw === 'off') return raw;
+    if (raw === 'slide-x' || raw === 'slide-y' || raw === 'zoom' || raw === 'fade' || raw === 'off') {
+      return raw;
+    }
   } catch {
     /* 隐私模式禁用 localStorage 时使用默认值 */
   }
-  return 'slide';
+  return 'slide-x';
 }
 
 type VideoSlot = Slot & { video: NonNullable<Slot['video']> };
@@ -167,7 +200,7 @@ export function FocusSinglePlayer({
   const [errorState, setErrorState] = useState<{ key: string; message: string } | null>(null);
   const [autoPlay, setAutoPlay] = useState(true);
 
-  /** 切换动效：滑动 / 淡入 / 关闭；选择写入 localStorage，下次进入逐个模式沿用。 */
+  /** 切换动效：横向/纵向滑入、缩放、淡入、关闭；选择写入 localStorage。 */
   const [motion, setMotion] = useState<MotionMode>(savedMotion);
   const motionRef = useRef<MotionMode>(motion);
   const motionElRef = useRef<HTMLDivElement | null>(null);
@@ -189,24 +222,45 @@ export function FocusSinglePlayer({
     const previous = previousMotionKeyRef.current;
     previousMotionKeyRef.current = effectiveKey;
     if (!previous || previous === effectiveKey) return;
-    if (motionRef.current === 'off') return;
+    const mode = motionRef.current;
+    if (mode === 'off') return;
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     const el = motionElRef.current;
     if (!el) return;
     const direction = slideDirectionRef.current >= 0 ? 1 : -1;
-    const slide = motionRef.current === 'slide';
-    const animation = el.animate(
-      slide
-        ? [
-            { opacity: 0.35, transform: `translateX(${direction * 7}%) scale(0.985)` },
-            { opacity: 1, transform: 'translateX(0) scale(1)' },
-          ]
-        : [{ opacity: 0 }, { opacity: 1 }],
-      {
-        duration: slide ? 340 : 260,
-        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-      },
-    );
+    let keyframes: Keyframe[];
+    let duration: number;
+    switch (mode) {
+      case 'slide-y':
+        keyframes = [
+          { opacity: 1, transform: 'translateY(100%)' },
+          { opacity: 1, transform: 'translateY(0)' },
+        ];
+        duration = 440;
+        break;
+      case 'zoom':
+        keyframes = [
+          { opacity: 0.2, transform: 'scale(0.72)' },
+          { opacity: 1, transform: 'scale(1)' },
+        ];
+        duration = 420;
+        break;
+      case 'fade':
+        keyframes = [{ opacity: 0 }, { opacity: 1 }];
+        duration = 320;
+        break;
+      default:
+        keyframes = [
+          { opacity: 1, transform: `translateX(${direction * 100}%)` },
+          { opacity: 1, transform: 'translateX(0)' },
+        ];
+        duration = 460;
+        break;
+    }
+    const animation = el.animate(keyframes, {
+      duration,
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    });
     return () => animation.cancel();
   }, [effectiveKey]);
 
@@ -387,13 +441,6 @@ export function FocusSinglePlayer({
       if (index >= 0 && index < list.length - 1) goToIndex(index + 1, true);
     }
   }, [ended, goToIndex]);
-
-  const cycleMotion = useCallback(() => {
-    const current = MOTION_ORDER.indexOf(motionRef.current);
-    const next = MOTION_ORDER[(current + 1) % MOTION_ORDER.length];
-    motionRef.current = next;
-    setMotion(next);
-  }, []);
 
   const handleEnded = useCallback((key: string) => {
     if (key !== activeKeyRef.current) return;
@@ -748,17 +795,61 @@ export function FocusSinglePlayer({
                   自动
                 </button>
                 <span className="mx-1 h-5 w-px shrink-0 bg-white/15" aria-hidden />
-                <button
-                  type="button"
-                  data-single-motion-toggle
-                  onClick={cycleMotion}
-                  aria-label={`切换动效：${MOTION_LABEL[motion]}，点击切换`}
-                  title={`切换动效：${MOTION_LABEL[motion]}（滑动 / 淡入 / 无）`}
-                  className="flex h-9 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-semibold text-white/70 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
-                >
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden />
-                  {MOTION_LABEL[motion]}
-                </button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      data-single-motion-toggle
+                      aria-label={`切换动效：当前${MOTION_LABEL[motion]}`}
+                      title={`切换动效：当前${MOTION_LABEL[motion]}`}
+                      className="flex h-9 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-semibold text-white/75 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                      {MOTION_LABEL[motion]}
+                      <ChevronDown className="h-3 w-3 opacity-60" aria-hidden />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    data-single-motion-menu
+                    side="top"
+                    align="center"
+                    sideOffset={10}
+                    collisionPadding={12}
+                    className="w-52 rounded-xl border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
+                  >
+                    <DropdownMenuLabel className="px-2 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground/70">
+                      切换动效
+                    </DropdownMenuLabel>
+                    {MOTION_ITEMS.map((item) => (
+                      <Fragment key={item.value}>
+                        {item.value === 'off' && (
+                          <DropdownMenuSeparator className="my-1 bg-border/70" />
+                        )}
+                        <DropdownMenuItem
+                          data-single-motion-option={item.value}
+                          onSelect={() => setMotion(item.value)}
+                          className={cn(
+                            'gap-2 rounded-lg px-2 py-2 text-[12px]',
+                            motion === item.value && 'bg-accent text-accent-foreground',
+                          )}
+                        >
+                          <span
+                            aria-hidden
+                            className={cn(
+                              'h-1.5 w-1.5 shrink-0 rounded-full',
+                              motion === item.value ? 'bg-primary' : 'bg-muted-foreground/40',
+                            )}
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block font-semibold">{item.label}</span>
+                            <span className="block text-[10px] text-muted-foreground">{item.hint}</span>
+                          </span>
+                          {motion === item.value && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+                        </DropdownMenuItem>
+                      </Fragment>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
             )}
           </div>
