@@ -237,6 +237,8 @@ Two rules of thumb:
    leftmost value is always attacker-controlled. This project reads N entries from the right.
 2. Match the hop count to the real chain. Too many hops picks up a forged entry; too few lumps every user under the
    proxy's IP.
+3. Once `OMNI_TRUST_PROXY>0` is set, **never** expose the app port to the public internet: an attacker connecting
+   directly can forge the whole XFF chain. Bind the container port to `127.0.0.1` and let the local proxy forward.
 
 ### Startup self-check
 
