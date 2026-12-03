@@ -2116,7 +2116,6 @@ export function VideoWall() {
               showTitles={settings.showTitles}
               titleFontSize={settings.titleFontSize}
               titleWeight={settings.titleWeight}
-              titleColor={settings.titleColor}
               aspect={settings.aspect}
               customRatio={settings.customRatio}
               letterboxFill={settings.letterboxFill}

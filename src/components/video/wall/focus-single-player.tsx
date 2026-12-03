@@ -9,21 +9,31 @@
  * - 同屏只保留当前、上一个、下一个三个 <video>，相邻视频提前预载；
  *   非当前视频全部暂停，兼顾“切换不转圈”和“避免多路持续解码”；
  * - 单视频使用与矩阵一致的项目画框比例，所有视频同尺寸；
- *   按黑边填充设置处理画框内留白，模型标识叠在画面左上角；
+ *   按黑边填充设置处理画框内留白，模型标识固定在画框左上角（白底黑字）；
  * - 当前视频用稳定文件名追踪，排序/删除后按新队列安全回退；
  * - 自动播放被浏览器拦截时显示可点击的继续入口，不吞掉失败。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw, Sparkles } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { fileUrl } from '@/lib/content-url';
-import {
-  AspectRatio,
-  LetterboxFill,
-  Slot,
-  TITLE_COLOR_DEFAULT,
-  aspectCss,
-} from '@/lib/types';
+import { AspectRatio, LetterboxFill, Slot, aspectCss } from '@/lib/types';
+
+type MotionMode = 'slide' | 'fade' | 'off';
+const MOTION_STORAGE_KEY = 'omnicompare.focus.motion';
+const MOTION_LABEL: Record<MotionMode, string> = { slide: '滑动', fade: '淡入', off: '关闭' };
+const MOTION_ORDER: MotionMode[] = ['slide', 'fade', 'off'];
+
+function savedMotion(): MotionMode {
+  if (typeof window === 'undefined') return 'slide';
+  try {
+    const raw = window.localStorage.getItem(MOTION_STORAGE_KEY);
+    if (raw === 'slide' || raw === 'fade' || raw === 'off') return raw;
+  } catch {
+    /* 隐私模式禁用 localStorage 时使用默认值 */
+  }
+  return 'slide';
+}
 
 type VideoSlot = Slot & { video: NonNullable<Slot['video']> };
 
@@ -83,7 +93,6 @@ export function FocusSinglePlayer({
   showTitles,
   titleFontSize,
   titleWeight,
-  titleColor,
   aspect,
   customRatio,
   letterboxFill,
@@ -95,7 +104,6 @@ export function FocusSinglePlayer({
   showTitles: boolean;
   titleFontSize: number;
   titleWeight: number;
-  titleColor: string;
   aspect: AspectRatio;
   customRatio?: { w: number; h: number };
   letterboxFill: LetterboxFill;
@@ -133,7 +141,7 @@ export function FocusSinglePlayer({
       高度再受视口高度约束，控制条始终紧贴画框下方。 */
   const stageWidth = `min(100%, clamp(320px, 72vw, 1280px), calc((100dvh - 190px) * ${frameRatio}))`;
 
-  /** 当前视频原始像素尺寸：只用于把真实画面居中放进固定画框，让模型标识贴在画面内左上角。 */
+  /** 当前视频原始像素尺寸：只用于把真实画面按原始比例居中放进固定画框。 */
   const [naturalSizes, setNaturalSizes] = useState<Record<string, { width: number; height: number }>>({});
   const activeNatural = effectiveKey ? naturalSizes[effectiveKey] : undefined;
   const contentRatio = activeNatural ? activeNatural.width / activeNatural.height : frameRatio;
@@ -158,6 +166,49 @@ export function FocusSinglePlayer({
   const [blockedKey, setBlockedKey] = useState<string | null>(null);
   const [errorState, setErrorState] = useState<{ key: string; message: string } | null>(null);
   const [autoPlay, setAutoPlay] = useState(true);
+
+  /** 切换动效：滑动 / 淡入 / 关闭；选择写入 localStorage，下次进入逐个模式沿用。 */
+  const [motion, setMotion] = useState<MotionMode>(savedMotion);
+  const motionRef = useRef<MotionMode>(motion);
+  const motionElRef = useRef<HTMLDivElement | null>(null);
+  const slideDirectionRef = useRef(1);
+  const previousMotionKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    motionRef.current = motion;
+    try {
+      window.localStorage.setItem(MOTION_STORAGE_KEY, motion);
+    } catch {
+      /* 忽略存储失败 */
+    }
+  }, [motion]);
+
+  /** 切换后让新画面执行一次进场动画；动画只作用于内层，不影响固定画框定位。 */
+  useEffect(() => {
+    if (!effectiveKey) return;
+    const previous = previousMotionKeyRef.current;
+    previousMotionKeyRef.current = effectiveKey;
+    if (!previous || previous === effectiveKey) return;
+    if (motionRef.current === 'off') return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const el = motionElRef.current;
+    if (!el) return;
+    const direction = slideDirectionRef.current >= 0 ? 1 : -1;
+    const slide = motionRef.current === 'slide';
+    const animation = el.animate(
+      slide
+        ? [
+            { opacity: 0.35, transform: `translateX(${direction * 7}%) scale(0.985)` },
+            { opacity: 1, transform: 'translateX(0) scale(1)' },
+          ]
+        : [{ opacity: 0 }, { opacity: 1 }],
+      {
+        duration: slide ? 340 : 260,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      },
+    );
+    return () => animation.cancel();
+  }, [effectiveKey]);
 
   const playing = effectiveKey !== null && playingKey === effectiveKey;
   const ended = effectiveKey !== null && endedKey === effectiveKey;
@@ -223,6 +274,10 @@ export function FocusSinglePlayer({
     const list = videosRef.current;
     if (list.length === 0) return;
     const next = Math.max(0, Math.min(list.length - 1, target));
+    const currentIndex = activeKeyRef.current
+      ? list.findIndex((s) => videoKeyOf(s) === activeKeyRef.current)
+      : -1;
+    slideDirectionRef.current = next >= currentIndex ? 1 : -1;
     const key = videoKeyOf(list[next]);
     playOnLoadRef.current = play;
     activeKeyRef.current = key;
@@ -333,6 +388,13 @@ export function FocusSinglePlayer({
     }
   }, [ended, goToIndex]);
 
+  const cycleMotion = useCallback(() => {
+    const current = MOTION_ORDER.indexOf(motionRef.current);
+    const next = MOTION_ORDER[(current + 1) % MOTION_ORDER.length];
+    motionRef.current = next;
+    setMotion(next);
+  }, []);
+
   const handleEnded = useCallback((key: string) => {
     if (key !== activeKeyRef.current) return;
     setPlayingKey(null);
@@ -413,7 +475,6 @@ export function FocusSinglePlayer({
   const titleText = active
     ? (active.title.trim() || active.eval?.model?.trim() || active.video.originalName)
     : '';
-  const titleColorCss = titleColor !== TITLE_COLOR_DEFAULT ? titleColor : '#ffffff';
 
   return (
     <div
@@ -432,6 +493,7 @@ export function FocusSinglePlayer({
           <div
             data-single-stage
             data-single-fill={letterboxFill}
+            data-single-motion={motion}
             className="relative w-full overflow-hidden bg-black"
             style={{ aspectRatio: frameCss }}
           >
@@ -467,48 +529,48 @@ export function FocusSinglePlayer({
               );
             })}
 
+            {/* 模型标识固定在画框左上角（含黑边/模糊填充区），不随源视频比例浮动 */}
+            {showTitles && titleText && (
+              <div
+                data-single-header
+                className="pointer-events-none absolute left-3 top-3 z-30 flex max-w-[calc(100%_-_1.5rem)] items-center gap-2 rounded-full border border-black/10 bg-white px-3 py-1.5 shadow-lg"
+              >
+                {active?.icon && (
+                  <img
+                    key={active.icon.filename}
+                    src={fileUrl(active.icon.filename)}
+                    alt=""
+                    className="h-8 w-auto max-w-[100px] shrink-0 object-contain"
+                    onLoad={(e) => {
+                      e.currentTarget.style.display = '';
+                    }}
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                  />
+                )}
+                <span
+                  data-single-title
+                  style={{
+                    fontSize: `${Math.min(48, Math.max(16, titleFontSize))}px`,
+                    fontWeight: titleWeight,
+                    color: '#000000',
+                  }}
+                  className="min-w-0 truncate leading-tight"
+                >
+                  {titleText}
+                </span>
+              </div>
+            )}
+
             {active ? (
               <div
                 data-single-content
                 className="absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 overflow-hidden"
                 style={contentStyle}
               >
-                {/* 模型标识叠在真实画面左上角，不再占用画框上方空间 */}
-                {showTitles && titleText && (
-                  <div
-                    data-single-header
-                    className="pointer-events-none absolute left-3 top-3 z-20 flex max-w-[calc(100%_-_1.5rem)] items-center gap-2 rounded-full border border-white/10 bg-black/60 px-3 py-1.5 shadow-lg backdrop-blur-md"
-                  >
-                    {active.icon && (
-                      <img
-                        key={active.icon.filename}
-                        src={fileUrl(active.icon.filename)}
-                        alt=""
-                        className="h-8 w-auto max-w-[100px] shrink-0 object-contain drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)]"
-                        onLoad={(e) => {
-                          e.currentTarget.style.display = '';
-                        }}
-                        onError={(e) => {
-                          e.currentTarget.style.display = 'none';
-                        }}
-                      />
-                    )}
-                    <span
-                      data-single-title
-                      style={{
-                        fontSize: `${Math.min(48, Math.max(16, titleFontSize))}px`,
-                        fontWeight: titleWeight,
-                        color: titleColorCss,
-                        textShadow: '0 1px 4px rgba(0,0,0,0.7)',
-                      }}
-                      className="min-w-0 truncate leading-tight"
-                    >
-                      {titleText}
-                    </span>
-                  </div>
-                )}
-
-                {poolIndices.map((index) => {
+                <div ref={motionElRef} data-single-content-anim className="absolute inset-0">
+                  {poolIndices.map((index) => {
                   const item = videos[index];
                   const key = videoKeyOf(item);
                   const isActive = key === effectiveKey;
@@ -571,17 +633,18 @@ export function FocusSinglePlayer({
                     />
                   );
                 })}
-
-                {ended && (
-                  <span className="pointer-events-none absolute bottom-3 left-3 z-20 rounded-full border border-white/15 bg-card/85 px-3 py-1.5 text-[11px] text-muted-foreground shadow backdrop-blur">
-                    {autoPlay && isLast ? '已结束 · 停留在最后一个视频' : '已结束 · 自动播放已关闭'}
-                  </span>
-                )}
+                </div>
               </div>
             ) : (
               <p className="absolute inset-0 flex items-center justify-center text-sm text-white/60">
                 当前项目没有可播放的视频
               </p>
+            )}
+
+            {ended && (
+              <span className="pointer-events-none absolute bottom-3 left-3 z-20 rounded-full border border-white/15 bg-black/70 px-3 py-1.5 text-[11px] text-white/75 shadow backdrop-blur">
+                {autoPlay && isLast ? '已结束 · 停留在最后一个视频' : '已结束 · 自动播放已关闭'}
+              </span>
             )}
 
             {/* 自动播放被浏览器拦截：必须给用户一个明确的点击入口 */}
@@ -683,6 +746,18 @@ export function FocusSinglePlayer({
                     className={cn('h-1.5 w-1.5 rounded-full', autoPlay ? 'bg-primary' : 'bg-white/35')}
                   />
                   自动
+                </button>
+                <span className="mx-1 h-5 w-px shrink-0 bg-white/15" aria-hidden />
+                <button
+                  type="button"
+                  data-single-motion-toggle
+                  onClick={cycleMotion}
+                  aria-label={`切换动效：${MOTION_LABEL[motion]}，点击切换`}
+                  title={`切换动效：${MOTION_LABEL[motion]}（滑动 / 淡入 / 无）`}
+                  className="flex h-9 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-semibold text-white/70 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                  {MOTION_LABEL[motion]}
                 </button>
               </div>
             )}

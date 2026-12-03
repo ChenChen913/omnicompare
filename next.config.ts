@@ -9,6 +9,9 @@ const nextConfig: NextConfig = {
      计时器 cleanup 正确配对），双执行暴露不出新问题；保留 React 官方的
      开发期防线（effect 副作用/不可重入 bug 的免费体检）。 */
   reactStrictMode: true,
+  /* 关闭 Next.js 开发态左下角的 “N” 调试圆标：它只属于框架开发指示器，
+     会出现在录屏与截图里，且对使用者没有意义。生产构建本来就不显示。 */
+  devIndicators: false,
 };
 
 export default nextConfig;

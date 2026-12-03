@@ -19,7 +19,7 @@
    - `node scripts/api-regression-test.mjs` — 零外部依赖，67 项断言（总数恒定，不随环境漂移）
    - `node scripts/api-backup-test.mjs` — 41 项，备份/恢复/清单损坏/路径穿越
    - `node scripts/api-auth-test.mjs` — 40 项，访问控制与内容令牌（需带密码实例）
-   - `node scripts/ui-smoke-test.mjs` — 69 项，Edge/Chrome CDP UI 冒烟（设置面板 + 矩阵/逐个视频 + 移动端；CI 用 headless Chrome）
+   - `node scripts/ui-smoke-test.mjs` — 77 项，Edge/Chrome CDP UI 冒烟（设置面板 + 矩阵/逐个视频 + 移动端；CI 用 headless Chrome）
    - `bash scripts/api-adversarial-test.sh`、`bash scripts/api-v2-smoke-test.sh` — 需 curl + jq + python3
 8. **仓库规模**：
    - `node -e "..."`（统计 `src` 下 .ts/.tsx/.mjs）→ 文件数与行数以当前工作区为准（2026-12 新增鉴权/备份/评测模块后已增长）

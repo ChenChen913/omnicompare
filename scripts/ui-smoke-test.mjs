@@ -253,6 +253,13 @@ async function main() {
       .map((e) => e.params?.entry?.text ?? e.params?.exceptionDetails?.text ?? 'unknown');
     check('页面无 JS 运行时错误', errors.length === 0, errors.slice(0, 3).join(' | '));
     check('标题正确', (await evalJs('document.title')).includes('OmniCompare'));
+    check(
+      '浏览器标签页使用与左上角一致的蓝色品牌图标',
+      await evalJs(`(() => {
+        const link = document.querySelector('link[rel="icon"]');
+        return !!link && (link.getAttribute('href') ?? '').includes('/brand-icon.svg');
+      })()`),
+    );
     check('卡片已渲染', (await evalJs('document.querySelectorAll("[aria-label^=\\"位置 1 的评测\\"]").length')) === 1);
     const mediaExpr = PASSWORD
       ? '[...document.images].some(i=>i.src.includes("/api/files/") && i.src.includes("ct=") && i.naturalWidth>0)'
@@ -336,6 +343,18 @@ async function main() {
     await evalJs(`[...document.querySelectorAll('[data-settings-panel="title"] button')].find((b) => b.textContent.trim() === '16')?.click()`);
     await sleep(300);
     await evalJs(`document.querySelector('button[aria-label="标题设置"]')?.click()`);
+    await sleep(250);
+
+    await evalJs(`document.querySelector('button[aria-label="查看使用须知"]')?.click()`);
+    await sleep(350);
+    check(
+      '使用须知列出横屏与竖屏录制尺寸',
+      await evalJs(`(() => {
+        const t = document.body.innerText;
+        return t.includes('录制尺寸建议') && t.includes('1920×1080') && t.includes('1080×1920');
+      })()`),
+    );
+    await evalJs(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '知道了')?.click()`);
     await sleep(250);
 
     check(
@@ -437,8 +456,26 @@ async function main() {
       })()`),
     );
     check(
-      '画面左上角模型标识保留名称',
+      '画框左上角模型标识保留名称',
       await evalJs(`!!document.querySelector('[data-single-header] [data-single-title]')`),
+    );
+    check(
+      '模型标识固定在画框左上角，白底黑字不透明',
+      await evalJs(`(() => {
+        const header = document.querySelector('[data-single-header]');
+        const stage = document.querySelector('[data-single-stage]');
+        if (!header || !stage) return false;
+        const hr = header.getBoundingClientRect();
+        const sr = stage.getBoundingClientRect();
+        const hs = getComputedStyle(header);
+        const ts = getComputedStyle(header.querySelector('[data-single-title]'));
+        return !header.closest('[data-single-content]')
+          && hr.x >= sr.x - 1 && hr.y >= sr.y - 1
+          && hr.x - sr.x <= 20 && hr.y - sr.y <= 20
+          && hs.backgroundColor === 'rgb(255, 255, 255)'
+          && hs.opacity === '1'
+          && ts.color === 'rgb(0, 0, 0)';
+      })()`),
     );
     const layoutGeometry = await evalJs(`(() => {
       const rect = (el) => {
@@ -464,15 +501,14 @@ async function main() {
       JSON.stringify(layoutGeometry),
     );
     check(
-      '模型标识在画面左上角，控制条在画框下方',
+      '模型标识固定在画框左上角，控制条在画框下方',
       !!layoutGeometry.stage
-        && !!layoutGeometry.content
         && !!layoutGeometry.header
         && !!layoutGeometry.controls
-        && layoutGeometry.header.x >= layoutGeometry.content.x - 1
-        && layoutGeometry.header.y >= layoutGeometry.content.y - 1
-        && layoutGeometry.header.x - layoutGeometry.content.x <= 20
-        && layoutGeometry.header.y - layoutGeometry.content.y <= 20
+        && layoutGeometry.header.x >= layoutGeometry.stage.x - 1
+        && layoutGeometry.header.y >= layoutGeometry.stage.y - 1
+        && layoutGeometry.header.x - layoutGeometry.stage.x <= 20
+        && layoutGeometry.header.y - layoutGeometry.stage.y <= 20
         && layoutGeometry.controls.y >= layoutGeometry.stage.bottom - 1
         && layoutGeometry.controls.bottom <= layoutGeometry.innerHeight + 1,
       JSON.stringify(layoutGeometry),
@@ -500,6 +536,16 @@ async function main() {
         && layoutGeometry.video.y >= layoutGeometry.stage.y - 1,
       JSON.stringify(layoutGeometry),
     );
+    check('切换动效默认开启为滑动', (await evalJs(`document.querySelector('[data-single-stage]')?.dataset.singleMotion`)) === 'slide');
+    await evalJs(`document.querySelector('[data-single-motion-toggle]')?.click()`);
+    await sleep(80);
+    check('切换动效可切到淡入', (await evalJs(`document.querySelector('[data-single-stage]')?.dataset.singleMotion`)) === 'fade');
+    await evalJs(`document.querySelector('[data-single-motion-toggle]')?.click()`);
+    await sleep(80);
+    check('切换动效可关闭', (await evalJs(`document.querySelector('[data-single-stage]')?.dataset.singleMotion`)) === 'off');
+    await evalJs(`document.querySelector('[data-single-motion-toggle]')?.click()`);
+    await sleep(80);
+    check('切换动效可重新开启滑动', (await evalJs(`document.querySelector('[data-single-stage]')?.dataset.singleMotion`)) === 'slide');
     await evalJs(`document.querySelector('button[aria-label="播放"]')?.click()`);
     check(
       '手动点击播放可开始',
@@ -556,6 +602,7 @@ async function main() {
       return {
         stage: rect(document.querySelector('[data-single-stage]')),
         controls: rect(document.querySelector('[data-single-controls]')),
+        header: rect(document.querySelector('[data-single-header]')),
       };
     })()`);
     check(
@@ -572,6 +619,13 @@ async function main() {
         && Math.abs(layoutGeometry.controls.y - switchedGeometry.controls.y) < 1
         && Math.abs(layoutGeometry.controls.bottom - switchedGeometry.controls.bottom) < 1,
       JSON.stringify({ before: layoutGeometry.controls, after: switchedGeometry.controls }),
+    );
+    check(
+      '切换视频后模型标识固定在画框左上角',
+      !!layoutGeometry.header && !!switchedGeometry.header
+        && Math.abs(layoutGeometry.header.x - switchedGeometry.header.x) < 1
+        && Math.abs(layoutGeometry.header.y - switchedGeometry.header.y) < 1,
+      JSON.stringify({ before: layoutGeometry.header, after: switchedGeometry.header }),
     );
 
     await evalJs(`document.querySelector('button[aria-label="下一个视频"]')?.click()`);

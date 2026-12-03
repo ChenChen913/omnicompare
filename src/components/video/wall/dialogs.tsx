@@ -144,6 +144,28 @@ const NOTE_ITEMS: { title: string; body: React.ReactNode }[] = [
     ),
   },
   {
+    title: '录制尺寸建议',
+    body: (
+      <>
+        同一个项目里的多路视频尽量使用
+        <strong className="font-semibold text-foreground/90">同一尺寸</strong>
+        ，这样逐个切换时不需要靠黑边或模糊填充来补差异：
+        <span className="mt-1 block">
+          <strong className="font-semibold text-foreground/90">横屏 16:9</strong>：1920×1080（首选）、2560×1440、3840×2160
+        </span>
+        <span className="block">
+          <strong className="font-semibold text-foreground/90">超宽 21:9</strong>：2560×1080、3440×1440
+        </span>
+        <span className="block">
+          <strong className="font-semibold text-foreground/90">竖屏 / 长条</strong>：9:16 用 1080×1920；4:5 用 1080×1350；1:1 用 1080×1080
+        </span>
+        <span className="block text-muted-foreground/80">
+          混用比例时，播放器会保持原画面不拉伸，用当前「黑边填充」设置补足空余区域。
+        </span>
+      </>
+    ),
+  },
+  {
     title: '顶栏随内容自动适配',
     body: (
       <>
@@ -186,7 +208,7 @@ export function NotesDialog({ open, onClose }: { open: boolean; onClose: () => v
       <DialogContent className="border-border bg-card text-card-foreground sm:max-w-[32rem]">
         <DialogHeader>
           <DialogTitle>使用须知</DialogTitle>
-          <DialogDescription>关于布局、导入、播放与多项目的 6 个要点。</DialogDescription>
+          <DialogDescription>关于布局、导入、播放、录制尺寸与多项目的 {NOTE_ITEMS.length} 个要点。</DialogDescription>
         </DialogHeader>
         <ol className="flex max-h-[60vh] flex-col gap-3.5 overflow-y-auto pr-1 text-[13px] leading-relaxed text-muted-foreground">
           {NOTE_ITEMS.map((note, i) => (
